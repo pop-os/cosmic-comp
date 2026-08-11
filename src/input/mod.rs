@@ -1659,7 +1659,6 @@ impl State {
                     .cloned()
                 {
                     self.common.idle_notifier_state.notify_activity(&seat);
-                    notify_cursor_activity(self, &seat, PointerEventKind::Motion);
                     let Some(output) =
                         mapped_output_for_device(&self.common.config, &shell, &event.device())
                             .cloned()
@@ -1674,9 +1673,6 @@ impl State {
                         .map(|(target, pos)| (target, pos.as_logical()));
 
                     std::mem::drop(shell);
-
-                    let pointer = seat.get_pointer().unwrap();
-                    pointer.set_location(position.as_logical());
 
                     let tablet_seat = seat.tablet_seat();
 
@@ -1763,7 +1759,6 @@ impl State {
                     .cloned()
                 {
                     self.common.idle_notifier_state.notify_activity(&seat);
-                    notify_cursor_activity(self, &seat, PointerEventKind::Motion);
                     let Some(output) =
                         mapped_output_for_device(&self.common.config, &shell, &event.device())
                             .cloned()
@@ -1778,9 +1773,6 @@ impl State {
                         .map(|(target, pos)| (target, pos.as_logical()));
 
                     std::mem::drop(shell);
-
-                    let pointer = seat.get_pointer().unwrap();
-                    pointer.set_location(position.as_logical());
 
                     let tablet_seat = seat.tablet_seat();
 
@@ -1847,17 +1839,6 @@ impl State {
                                         time: event.time(),
                                     },
                                 );
-                                if let Some(pointer) = seat.get_pointer() {
-                                    pointer.motion(
-                                        self,
-                                        None,
-                                        &PointerMotionEvent {
-                                            location: position.as_logical(),
-                                            serial,
-                                            time: event.time(),
-                                        },
-                                    );
-                                }
                             }
                         }
 
@@ -1912,7 +1893,6 @@ impl State {
                     .cloned();
                 if let Some(seat) = maybe_seat {
                     self.common.idle_notifier_state.notify_activity(&seat);
-                    notify_cursor_activity(self, &seat, PointerEventKind::Other);
 
                     let serial = SERIAL_COUNTER.next_serial();
                     let output = seat.active_output();
@@ -1965,7 +1945,6 @@ impl State {
                     .cloned();
                 if let Some(seat) = maybe_seat {
                     self.common.idle_notifier_state.notify_activity(&seat);
-                    notify_cursor_activity(self, &seat, PointerEventKind::Other);
                     if let Some(tool) = seat.tablet_seat().get_tool(&event.tool()) {
                         tool.button(
                             self,
