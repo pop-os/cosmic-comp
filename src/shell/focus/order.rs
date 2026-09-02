@@ -16,12 +16,9 @@ use crate::{
         SeatExt, Shell, Workspace, WorkspaceDelta,
         focus::target::KeyboardFocusTarget,
         layout::{floating::FloatingLayout, tiling::ANIMATION_DURATION},
+        workspaces_view::WorkspacesViewState,
     },
-    utils::{
-        geometry::*,
-        prelude::OutputExt,
-        quirks::{WORKSPACE_OVERVIEW_NAMESPACE, workspace_overview_is_open},
-    },
+    utils::{geometry::*, prelude::OutputExt},
     wayland::protocols::{session_lock_layer::layer_show_on_lock, workspace::WorkspaceHandle},
 };
 
@@ -53,6 +50,7 @@ pub enum Stage<'a> {
         workspace: &'a Workspace,
         offset: Point<i32, Logical>,
     },
+    WorkspacesOverview(&'a WorkspacesViewState),
 }
 
 pub fn render_input_order<R: Default + 'static>(
@@ -219,13 +217,11 @@ fn render_input_order_internal<R: 'static>(
         .last()
         .zip(fullscreen)
         .is_some_and(|(target, fullscreen)| target == &fullscreen.surface);
-    let overview_is_open = workspace_overview_is_open(output);
+    let overview_is_open = shell.workspaces_overview_is_open();
     let has_focused_fullscreen = if is_active_workspace {
         let current_focus = seat.get_keyboard().unwrap().current_focus();
         matches!(current_focus, Some(KeyboardFocusTarget::Fullscreen(_)))
-            || (current_focus.is_none()
-                && focus_stack_is_valid_fullscreen
-                && !workspace_overview_is_open(output))
+            || (current_focus.is_none() && focus_stack_is_valid_fullscreen && !overview_is_open)
     } else {
         focus_stack_is_valid_fullscreen && !overview_is_open
     };
@@ -292,6 +288,12 @@ fn render_input_order_internal<R: 'static>(
         }
         None => (None, Point::default()),
     };
+
+    if let Some(overview) = &shell.workspaces_overview
+        && element_filter != ElementFilter::ExcludeWorkspaceOverview
+    {
+        callback(Stage::WorkspacesOverview(overview))?;
+    }
 
     // Top-level layer shell popups
     if !has_focused_fullscreen {
@@ -527,9 +529,5 @@ fn layer_surfaces(
 
     layers
         .into_iter()
-        .filter(move |(s, _)| {
-            !(element_filter == ElementFilter::ExcludeWorkspaceOverview
-                && s.namespace() == WORKSPACE_OVERVIEW_NAMESPACE)
-        })
         .map(|(surface, geometry)| (surface, geometry.loc.as_local().to_global(output)))
 }

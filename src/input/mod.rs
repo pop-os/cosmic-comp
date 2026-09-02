@@ -29,7 +29,7 @@ use crate::{
         },
         zoom::ZoomState,
     },
-    utils::{prelude::*, quirks::workspace_overview_is_open},
+    utils::prelude::*,
     wayland::handlers::{
         image_copy_capture::{SessionHolder, cursor_capture_constraints},
         xwayland_keyboard_grab::XWaylandGrabSeat,
@@ -1207,9 +1207,11 @@ impl State {
                     .cloned();
                 if let Some(seat) = maybe_seat {
                     self.common.idle_notifier_state.notify_activity(&seat);
-                    if event.fingers() >= 3 && !workspace_overview_is_open(&seat.active_output()) {
+                    let shell = self.common.shell.read();
+                    if event.fingers() >= 3 && !shell.workspaces_overview_is_open() {
                         self.common.gesture_state = Some(GestureState::new(event.fingers()));
                     } else {
+                        drop(shell);
                         let serial = SERIAL_COUNTER.next_serial();
                         let pointer = seat.get_pointer().unwrap();
                         pointer.gesture_swipe_begin(
@@ -2827,7 +2829,7 @@ impl State {
             .zip(previous_idx)
             .map(|((w, start), idx)| (w.handle, idx, start));
         let workspace = (workspace.handle, idx);
-        let element_filter = if workspace_overview_is_open(output) {
+        let element_filter = if shell.workspaces_overview_is_open() {
             ElementFilter::LayerShellOnly
         } else {
             ElementFilter::All
@@ -2935,6 +2937,9 @@ impl State {
                             return ControlFlow::Break(Ok(Some(element)));
                         }
                     }
+                    Stage::WorkspacesOverview(_) => {
+                        // TODO
+                    }
                 }
                 ControlFlow::Continue(())
             },
@@ -2956,7 +2961,7 @@ impl State {
             .map(|((w, start), idx)| (w.handle, idx, start));
         let workspace = (workspace.handle, idx);
 
-        let element_filter = if workspace_overview_is_open(output) {
+        let element_filter = if shell.workspaces_overview_is_open() {
             ElementFilter::LayerShellOnly
         } else {
             ElementFilter::All
@@ -3088,6 +3093,9 @@ impl State {
                         {
                             return ControlFlow::Break(Ok(Some(under)));
                         }
+                    }
+                    Stage::WorkspacesOverview(_) => {
+                        // TODO
                     }
                 }
 

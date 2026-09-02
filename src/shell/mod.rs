@@ -79,7 +79,7 @@ use tracing::error;
 use crate::{
     backend::render::animations::spring::{Spring, SpringParams},
     config::Config,
-    utils::{prelude::*, quirks::WORKSPACE_OVERVIEW_NAMESPACE},
+    utils::prelude::*,
     wayland::{
         handlers::{
             toplevel_management::minimize_rectangle, xdg_activation::ActivationContext,
@@ -103,6 +103,7 @@ pub mod grabs;
 pub mod layout;
 mod seats;
 mod workspace;
+pub mod workspaces_view;
 pub mod zoom;
 pub use self::element::{CosmicMapped, CosmicMappedRenderElement, CosmicSurface};
 pub use self::seats::*;
@@ -316,6 +317,7 @@ pub struct Shell {
     appearance_conf: AppearanceConfig,
     tiling_exceptions: TilingExceptions,
     pending_focus_overrides: Vec<PendingFocusOverride>,
+    workspaces_overview: Option<workspaces_view::WorkspacesViewState>,
 
     #[cfg(feature = "debug")]
     pub debug_active: bool,
@@ -546,16 +548,13 @@ impl WorkspaceSet {
         idx: usize,
         workspace_delta: WorkspaceDelta,
         state: &mut WorkspaceUpdateGuard<'_, State>,
+        workspaces_overview_is_open: bool,
     ) -> Result<bool, InvalidWorkspaceIndex> {
         if idx >= self.workspaces.len() {
             return Err(InvalidWorkspaceIndex);
         }
 
-        // Animate if workspaces overview isn't open
-        let layer_map = layer_map_for_output(&self.output);
-        let animate = !layer_map
-            .layers()
-            .any(|l| l.namespace() == WORKSPACE_OVERVIEW_NAMESPACE);
+        let animate = !workspaces_overview_is_open;
 
         if self.active != idx {
             let old_active = self.active;
@@ -590,9 +589,10 @@ impl WorkspaceSet {
         &mut self,
         workspace_delta: WorkspaceDelta,
         state: &mut WorkspaceUpdateGuard<'_, State>,
+        workspaces_overview_is_open: bool,
     ) -> Result<bool, InvalidWorkspaceIndex> {
         if let Some((idx, _)) = self.previously_active {
-            return self.activate(idx, workspace_delta, state);
+            return self.activate(idx, workspace_delta, state, workspaces_overview_is_open);
         }
         Err(InvalidWorkspaceIndex)
     }
@@ -1760,6 +1760,7 @@ impl Shell {
             zoom_state: None,
             tiling_exceptions,
             pending_focus_overrides: Vec::new(),
+            workspaces_overview: None,
 
             #[cfg(feature = "debug")]
             debug_active: false,
@@ -1773,6 +1774,7 @@ impl Shell {
         workspace_delta: WorkspaceDelta,
         workspace_state: &mut WorkspaceUpdateGuard<'_, State>,
     ) -> Result<Point<i32, Global>, InvalidWorkspaceIndex> {
+        let workspaces_overview_is_open = self.workspaces_overview_is_open();
         match &mut self.workspaces.mode {
             WorkspaceMode::OutputBound => {
                 if let Some(set) = self.workspaces.sets.get_mut(output) {
@@ -1782,7 +1784,12 @@ impl Shell {
                     ) {
                         set.workspaces[set.active].tiling_layer.cleanup_drag();
                     }
-                    set.activate(idx, workspace_delta, workspace_state)?;
+                    set.activate(
+                        idx,
+                        workspace_delta,
+                        workspace_state,
+                        workspaces_overview_is_open,
+                    )?;
 
                     let output_geo = output.geometry();
                     Ok(
@@ -1795,7 +1802,12 @@ impl Shell {
             }
             WorkspaceMode::Global => {
                 for set in self.workspaces.sets.values_mut() {
-                    set.activate(idx, workspace_delta, workspace_state)?;
+                    set.activate(
+                        idx,
+                        workspace_delta,
+                        workspace_state,
+                        workspaces_overview_is_open,
+                    )?;
                 }
                 let output_geo = output.geometry();
                 Ok(output_geo.loc + Point::from((output_geo.size.w / 2, output_geo.size.h / 2)))
@@ -1824,6 +1836,7 @@ impl Shell {
         velocity: f64,
         workspace_state: &mut WorkspaceUpdateGuard<'_, State>,
     ) -> Result<Point<i32, Global>, InvalidWorkspaceIndex> {
+        let workspaces_overview_is_open = self.workspaces_overview_is_open();
         match &mut self.workspaces.mode {
             WorkspaceMode::OutputBound => {
                 if let Some(set) = self.workspaces.sets.get_mut(output) {
@@ -1853,6 +1866,7 @@ impl Shell {
                                     forward,
                                 ),
                                 workspace_state,
+                                workspaces_overview_is_open,
                             )?;
                         } else {
                             set.activate_previous(
@@ -1862,6 +1876,7 @@ impl Shell {
                                     !forward,
                                 ),
                                 workspace_state,
+                                workspaces_overview_is_open,
                             )?;
                         }
                     }
@@ -1897,6 +1912,7 @@ impl Shell {
                                     forward,
                                 ),
                                 workspace_state,
+                                workspaces_overview_is_open,
                             )?;
                         } else {
                             set.activate_previous(
@@ -1906,6 +1922,7 @@ impl Shell {
                                     !forward,
                                 ),
                                 workspace_state,
+                                workspaces_overview_is_open,
                             )?;
                         }
                     }
@@ -5387,6 +5404,18 @@ impl Shell {
                         .chain(w.minimized_windows.iter().flat_map(|m| m.mapped()))
                 }))
         })
+    }
+
+    pub fn toggle_workspaces_overview(&mut self) {
+        if self.workspaces_overview.is_none() {
+            self.workspaces_overview = Some(workspaces_view::WorkspacesViewState::new());
+        } else {
+            self.workspaces_overview = None;
+        }
+    }
+
+    pub fn workspaces_overview_is_open(&self) -> bool {
+        self.workspaces_overview.is_some()
     }
 }
 

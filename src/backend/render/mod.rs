@@ -35,7 +35,7 @@ use crate::{
         layout::tiling::ANIMATION_DURATION,
         zoom::ZoomState,
     },
-    utils::{prelude::*, quirks::workspace_overview_is_open},
+    utils::prelude::*,
     wayland::{
         handlers::{
             compositor::FRAME_TIME_FILTER,
@@ -58,7 +58,7 @@ use smithay::{
             Color32F, Offscreen, Texture, TextureFilter,
             damage::{Error as RenderError, OutputDamageTracker, RenderOutputResult},
             element::{
-                Element, Id, Kind, NamespacedElement, RenderElement, WeakId,
+                AsRenderElements, Element, Id, Kind, NamespacedElement, RenderElement, WeakId,
                 texture::{TextureRenderBuffer, TextureRenderElement},
                 utils::{
                     ConstrainAlign, ConstrainScaleBehavior, CropRenderElement, Relocate,
@@ -681,7 +681,7 @@ where
         .map(|((w, start), idx)| (w.handle, idx, start));
     let workspace = (workspace.handle, idx);
 
-    let element_filter = if workspace_overview_is_open(output) {
+    let element_filter = if shell_guard.workspaces_overview_is_open() {
         ElementFilter::LayerShellOnly
     } else {
         ElementFilter::All
@@ -1063,6 +1063,19 @@ where
                     },
                 );
             }
+            Stage::WorkspacesOverview(workspaces_view) => {
+                match workspaces_view.render(_gpu, renderer, shell, now, output, scanout_node) {
+                    Ok(elems) => elements.extend(
+                        elems
+                            .into_iter()
+                            .map(|e| CosmicElement::WorkspacesOverview(Box::new(e))),
+                    ),
+                    Err(err) => {
+                        // TODO Return type; need change to render_input_order?
+                        return ControlFlow::Break(Err(OutputNoMode));
+                    }
+                }
+            }
         };
 
         ControlFlow::Continue(())
@@ -1260,13 +1273,14 @@ where
         .map(|((w, start), idx)| (w.handle, idx, start));
     let workspace = (workspace.handle, idx);
     let zoom_state = shell_ref.zoom_state().cloned();
-    std::mem::drop(shell_ref);
 
-    let element_filter = if workspace_overview_is_open(output) {
+    let element_filter = if shell_ref.workspaces_overview_is_open() {
         ElementFilter::LayerShellOnly
     } else {
         ElementFilter::All
     };
+
+    std::mem::drop(shell_ref);
 
     let mut postprocess_texture = None;
     let result = if !screen_filter.filter.is_noop() {
