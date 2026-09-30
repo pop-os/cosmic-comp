@@ -58,11 +58,11 @@ use smithay::{
         keyboard::KeyboardHandle,
         keyboard::{FilterResult, KeyboardSource, KeysymHandle, ModifiersState},
         pointer::{
-            AxisFrame, ButtonEvent as PointerButtonEvent, Focus, GestureHoldBeginEvent,
-            GestureHoldEndEvent, GesturePinchBeginEvent, GesturePinchEndEvent,
-            GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent,
-            GestureSwipeUpdateEvent, MotionEvent as PointerMotionEvent, PointerGrab, PointerHandle,
-            RelativeMotionEvent,
+            AxisFrame, ButtonEvent as PointerButtonEvent, CursorImageStatus, Focus,
+            GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
+            GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent,
+            GestureSwipeEndEvent, GestureSwipeUpdateEvent, MotionEvent as PointerMotionEvent,
+            PointerGrab, PointerHandle, RelativeMotionEvent,
         },
         tablet::{TabletDescriptor, TabletSeatTrait, tool},
         touch::{DownEvent, MotionEvent as TouchMotionEvent, UpEvent},
@@ -264,6 +264,7 @@ impl State {
                                 .remove_tablet(&TabletDescriptor::from(&device));
                             if seat.tablet_seat().count_tablets() == 0 {
                                 seat.tablet_seat().clear_tools();
+                                seat.tablet_cursors().lock().unwrap().clear();
                             }
                         }
                         break;
@@ -1784,9 +1785,13 @@ impl State {
 
                     let tablet = tablet_seat.get_tablet(&TabletDescriptor::from(&event.device()));
                     let dh = self.common.display_handle.clone();
-                    let tool = tablet_seat
-                        .get_tool(&event.tool())
-                        .unwrap_or_else(|| tablet_seat.add_wp_tool(self, &dh, &event.tool()));
+                    let tool = tablet_seat.get_tool(&event.tool()).unwrap_or_else(|| {
+                        seat.tablet_cursors().lock().unwrap().insert(
+                            event.tool(),
+                            (CursorImageStatus::default_named(), Default::default()),
+                        );
+                        tablet_seat.add_wp_tool(self, &dh, &event.tool())
+                    });
 
                     if let Some(tablet) = tablet {
                         let serial = SERIAL_COUNTER.next_serial();

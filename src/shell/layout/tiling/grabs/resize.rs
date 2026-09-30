@@ -224,25 +224,29 @@ impl TabletToolTarget<State> for ResizeForkTarget {
         &self,
         seat: &Seat<State>,
         _data: &mut State,
-        _tool_descriptor: &TabletToolDescriptor,
+        tool_descriptor: &TabletToolDescriptor,
     ) {
-        let mut cursor_state = seat.cursor_state().lock().unwrap();
-        cursor_state.unset_shape();
+        let mut tablet_cursors = seat.tablet_cursors().lock().unwrap();
+        if let Some((_, cursor_state)) = tablet_cursors.get_mut(tool_descriptor) {
+            cursor_state.unset_shape();
+        }
     }
 
     fn proximity_in(
         &self,
         seat: &Seat<State>,
         _data: &mut State,
-        _tool_descriptor: &TabletToolDescriptor,
+        tool_descriptor: &TabletToolDescriptor,
         _tablet: &Tablet,
         _serial: Serial,
     ) {
-        let mut cursor_state = seat.cursor_state().lock().unwrap();
-        cursor_state.set_shape(match self.orientation {
-            Orientation::Horizontal => CursorIcon::RowResize,
-            Orientation::Vertical => CursorIcon::ColResize,
-        });
+        let mut tablet_cursors = seat.tablet_cursors().lock().unwrap();
+        if let Some((_, cursor_state)) = tablet_cursors.get_mut(tool_descriptor) {
+            cursor_state.set_shape(match self.orientation {
+                Orientation::Horizontal => CursorIcon::RowResize,
+                Orientation::Vertical => CursorIcon::ColResize,
+            });
+        }
     }
     fn up(
         &self,

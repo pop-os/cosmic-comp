@@ -1778,8 +1778,10 @@ impl TabletToolTarget<State> for CosmicStack {
         tool_descriptor: &TabletToolDescriptor,
     ) {
         self.0.with_program(|p| {
-            let mut cursor_state = seat.cursor_state().lock().unwrap();
-            cursor_state.unset_shape();
+            let mut tablet_cursors = seat.tablet_cursors().lock().unwrap();
+            if let Some((_, cursor_state)) = tablet_cursors.get_mut(tool_descriptor) {
+                cursor_state.unset_shape();
+            }
             let _previous = p.swap_focus(None);
         });
         TabletToolTarget::proximity_out(&self.0, seat, data, tool_descriptor);

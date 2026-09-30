@@ -9,7 +9,7 @@ use crate::{
     state::State,
 };
 use smithay::{
-    backend::input::{Device, DeviceCapability},
+    backend::input::{Device, DeviceCapability, TabletToolDescriptor},
     desktop::utils::bbox_from_surface_tree,
     input::{
         Seat, SeatState,
@@ -303,6 +303,9 @@ pub trait SeatExt {
     fn cursor_state(&self) -> &Mutex<CursorState>;
     fn cursor_image_status(&self) -> CursorImageStatus;
     fn set_cursor_image_status(&self, status: CursorImageStatus);
+    fn tablet_cursors(
+        &self,
+    ) -> &Mutex<HashMap<TabletToolDescriptor, (CursorImageStatus, CursorState)>>;
 }
 
 impl SeatExt for Seat<State> {
@@ -499,5 +502,13 @@ impl SeatExt for Seat<State> {
     fn set_cursor_image_status(&self, status: CursorImageStatus) {
         let cursor_status = self.user_data().get::<Mutex<CursorImageStatus>>().unwrap();
         *cursor_status.lock().unwrap() = status;
+    }
+
+    fn tablet_cursors(
+        &self,
+    ) -> &Mutex<HashMap<TabletToolDescriptor, (CursorImageStatus, CursorState)>> {
+        self.user_data().get_or_insert_threadsafe::<Mutex<
+            HashMap<TabletToolDescriptor, (CursorImageStatus, CursorState)>,
+        >, _>(Default::default)
     }
 }
