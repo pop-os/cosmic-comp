@@ -273,7 +273,7 @@ impl WorkspacesViewState {
                         .loc
                         .to_physical_precise_round(output.current_scale().fractional_scale());
                 // XXX centering within space?
-                let ratio = mapped.geometry().size.to_f64() / rect.size;
+                let ratio = rect.size / mapped.geometry().size.to_f64();
                 mapped.push_render_elements(
                     renderer,
                     (0, 0).into(),
