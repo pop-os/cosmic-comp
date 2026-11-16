@@ -697,6 +697,7 @@ dependencies = [
  "indexmap 2.14.2",
  "jiff",
  "keyframe",
+ "libc",
  "libcosmic",
  "libdisplay-info",
  "libseat",
