@@ -904,6 +904,7 @@ pub struct Workspaces {
     pub sets: IndexMap<Output, WorkspaceSet>,
     backup_set: Option<WorkspaceSet>,
     parked: Vec<WorkspaceSet>,
+    grid_order: Vec<Output>,
     pub layout: WorkspaceLayout,
     mode: WorkspaceMode,
     autotile: bool,
@@ -920,6 +921,7 @@ impl Workspaces {
             sets: IndexMap::new(),
             backup_set: None,
             parked: Vec::new(),
+            grid_order: Vec::new(),
             layout: config.cosmic_conf.workspaces.workspace_layout,
             mode: config.cosmic_conf.workspaces.workspace_mode,
             autotile: config.cosmic_conf.autotile,
@@ -1101,6 +1103,7 @@ impl Workspaces {
                         workspace_state.remove_group_output(&set.group, output);
                         set.previously_active = None;
                         self.parked.push(set);
+                        self.fill_empty_columns(workspace_state);
                     }
                 }
             } else {

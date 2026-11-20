@@ -14,6 +14,23 @@ fn empty_at(set: &WorkspaceSet, row: usize) -> bool {
     set.workspaces.get(row).is_some_and(|w| !holds_content(w))
 }
 
+// Swaps that move the column shown on set `old[k]` to set `new[k]`
+fn column_swaps(old: &[usize], new: &[usize]) -> Vec<(usize, usize)> {
+    let mut holder = old.to_vec();
+    let mut swaps = Vec::new();
+    for k in 0..new.len() {
+        let (from, to) = (holder[k], new[k]);
+        if from != to {
+            if let Some(m) = holder.iter().position(|&h| h == to) {
+                holder[m] = from;
+            }
+            holder[k] = to;
+            swaps.push((from, to));
+        }
+    }
+    swaps
+}
+
 impl WorkspaceSet {
     fn place_in_row(
         &mut self,
@@ -91,15 +108,18 @@ impl Workspaces {
             .flatten();
         live.into_iter()
             .map(Column::Live)
-            .chain(
-                self.parked
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, set)| set.workspaces.get(row).is_some_and(holds_content))
-                    .map(|(j, _)| Column::Parked(j)),
-            )
+            .chain(self.parked_with_content(row).map(Column::Parked))
             .chain(empty_slot.map(Column::Parked))
             .collect()
+    }
+
+    fn parked_with_content(&self, row: usize) -> impl Iterator<Item = usize> + '_ {
+        (0..self.parked.len()).filter(move |&j| {
+            self.parked[j]
+                .workspaces
+                .get(row)
+                .is_some_and(holds_content)
+        })
     }
 
     fn spatial_order(&self) -> Vec<usize> {
@@ -109,6 +129,32 @@ impl Workspaces {
             (loc.x, loc.y)
         });
         live
+    }
+
+    pub fn sync_grid_order(&mut self, state: &mut WorkspaceUpdateGuard<'_, State>) {
+        let order = self.spatial_order();
+        if self.mode == WorkspaceMode::Grid {
+            let old = self
+                .grid_order
+                .iter()
+                .filter_map(|o| self.sets.get_index_of(o))
+                .collect::<Vec<_>>();
+            let new = order
+                .iter()
+                .copied()
+                .filter(|i| self.grid_order.contains(self.sets.get_index(*i).unwrap().0))
+                .collect::<Vec<_>>();
+            let rows = self.sets.first().map_or(0, |(_, s)| s.workspaces.len());
+            for (a, b) in column_swaps(&old, &new) {
+                for row in 0..rows {
+                    self.swap_in_row(row, Column::Live(a), Column::Live(b), state);
+                }
+            }
+        }
+        self.grid_order = order
+            .into_iter()
+            .map(|i| self.sets.get_index(i).unwrap().0.clone())
+            .collect();
     }
 
     fn add_empty_column(&mut self, row: usize, state: &mut WorkspaceUpdateGuard<'_, State>) {
@@ -198,7 +244,22 @@ impl Workspaces {
                         .is_some_and(|w| holds_content(w) && w.last_shown_on(&output))
                 }) {
                     self.swap_in_row(row, Column::Live(i), Column::Parked(j), state);
+                } else if let Some(j) = self.sets.values().position(|set| {
+                    set.workspaces.get(row).is_some_and(|w| {
+                        w.pinned && w.belongs_to(&output) && !w.belongs_to(&set.output)
+                    })
+                }) {
+                    self.swap_in_row(row, Column::Live(i), Column::Live(j), state);
                 }
+            }
+            let empty = self
+                .spatial_order()
+                .into_iter()
+                .filter(|&i| empty_at(&self.sets[i], row))
+                .collect::<Vec<_>>();
+            let filled = self.parked_with_content(row).collect::<Vec<_>>();
+            for (i, j) in empty.into_iter().zip(filled) {
+                self.swap_in_row(row, Column::Live(i), Column::Parked(j), state);
             }
         }
     }
