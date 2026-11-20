@@ -36,6 +36,18 @@ impl ToplevelManagementHandler for State {
         window: &<Self as ToplevelInfoHandler>::Window,
         seat: Option<Seat<Self>>,
     ) {
+        {
+            let mut shell = self.common.shell.write();
+            let output = seat
+                .as_ref()
+                .unwrap_or(shell.seats.last_active())
+                .active_output();
+            shell.workspaces.rotate_surface_into_view(
+                window,
+                &output,
+                &mut self.common.workspace_state.update(),
+            );
+        }
         self.unminimize(dh, window);
 
         let mut shell = self.common.shell.write();
@@ -155,6 +167,12 @@ impl ToplevelManagementHandler for State {
         let Some(surface) = window.wl_surface() else {
             return;
         };
+        // A parked workspace has to be shown before its windows can be moved
+        shell.workspaces.rotate_surface_into_view(
+            window,
+            &seat.active_output(),
+            &mut self.common.workspace_state.update(),
+        );
         let Some((from_workspace, _)) = shell.workspace_for_surface(&surface) else {
             return;
         };
