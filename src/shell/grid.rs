@@ -73,8 +73,114 @@ impl Workspaces {
                 live.place_in_row(row, true, state);
                 parked.place_in_row(row, false, state);
             }
-            // live <-> live and parked <-> parked are never needed
+            (Column::Live(i), Column::Live(j)) if i != j => {
+                let [(_, x), (_, y)] = self.sets.get_disjoint_indices_mut([i, j]).unwrap();
+                std::mem::swap(&mut x.workspaces[row], &mut y.workspaces[row]);
+                x.place_in_row(row, true, state);
+                y.place_in_row(row, true, state);
+            }
+            // same column, or parked <-> parked (never needed)
             _ => {}
+        }
+    }
+
+    fn grid_ring(&self, row: usize) -> Vec<Column> {
+        let live = self.spatial_order();
+        let empty_slot = (!live.iter().any(|&i| empty_at(&self.sets[i], row)))
+            .then(|| self.parked.iter().position(|set| empty_at(set, row)))
+            .flatten();
+        live.into_iter()
+            .map(Column::Live)
+            .chain(
+                self.parked
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, set)| set.workspaces.get(row).is_some_and(holds_content))
+                    .map(|(j, _)| Column::Parked(j)),
+            )
+            .chain(empty_slot.map(Column::Parked))
+            .collect()
+    }
+
+    fn spatial_order(&self) -> Vec<usize> {
+        let mut live = (0..self.sets.len()).collect::<Vec<_>>();
+        live.sort_by_key(|&i| {
+            let loc = self.sets[i].output.geometry().loc;
+            (loc.x, loc.y)
+        });
+        live
+    }
+
+    fn add_empty_column(&mut self, row: usize, state: &mut WorkspaceUpdateGuard<'_, State>) {
+        let Some((output, first)) = self.sets.first() else {
+            return;
+        };
+        let rows = first.workspaces.len();
+        let mut set = WorkspaceSet::new(state, output, self.autotile, &self.theme, self.appearance);
+        while set.workspaces.len() < rows {
+            set.add_empty_workspace(state);
+        }
+        set.active = row;
+        for workspace in &set.workspaces {
+            state.add_workspace_state(&workspace.handle, WState::Hidden);
+        }
+        self.parked.push(set);
+    }
+
+    pub fn rotate_row(&mut self, forward: bool, state: &mut WorkspaceUpdateGuard<'_, State>) {
+        let Some((_, first)) = self.sets.first() else {
+            return;
+        };
+        if self.mode != WorkspaceMode::Grid {
+            return;
+        }
+        let row = first.active;
+        // Like the empty last row, every row can rotate an empty workspace in
+        if !self
+            .sets
+            .values()
+            .chain(&self.parked)
+            .any(|set| empty_at(set, row))
+        {
+            self.add_empty_column(row, state);
+        }
+        let ring = self.grid_ring(row);
+        if ring.len() < 2 {
+            return;
+        }
+        let shown = self
+            .sets
+            .values()
+            .map(|set| set.workspaces[row].handle)
+            .collect::<Vec<_>>();
+        for k in 1..ring.len() {
+            let i = if forward { k } else { ring.len() - k };
+            self.swap_in_row(row, ring[0], ring[i], state);
+        }
+        // No slide across scales: the outgoing workspace is drawn at its new output's scale
+        let scale = |output: &Output| output.current_scale().fractional_scale();
+        let slide = self
+            .sets
+            .values()
+            .zip(&shown)
+            .map(|(set, from)| {
+                set.animate()
+                    && set.workspaces[row].handle != *from
+                    && self
+                        .shown_space_for_handle(from)
+                        .is_some_and(|w| scale(w.output()) == scale(&set.output))
+            })
+            .collect::<Vec<_>>();
+        let start = Instant::now();
+        for ((set, from), slide) in self.sets.values_mut().zip(shown).zip(slide) {
+            set.previously_active = slide.then_some((
+                row,
+                WorkspaceDelta::Rotate {
+                    start,
+                    forward,
+                    from,
+                },
+            ));
         }
     }
 
