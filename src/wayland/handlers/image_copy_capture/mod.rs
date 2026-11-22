@@ -9,9 +9,9 @@ use smithay::{
         allocator::{Fourcc, Modifier},
         egl::EGLDevice,
         renderer::{
-            buffer_dimensions,
+            Bind, ExportMem, Offscreen, buffer_dimensions,
             damage::OutputDamageTracker,
-            gles::{Capability, GlesRenderer},
+            gles::{Capability, GlesError, GlesRenderbuffer, GlesRenderer},
             glow::GlowRenderer,
             utils::with_renderer_surface_state,
         },
@@ -20,7 +20,7 @@ use smithay::{
     input::{Seat, pointer::PointerHandle},
     output::Output,
     reexports::wayland_server::protocol::{wl_pointer::WlPointer, wl_shm::Format as ShmFormat},
-    utils::{Buffer as BufferCoords, Point, Size, Transform},
+    utils::{Buffer as BufferCoords, Point, Rectangle, Size, Transform},
     wayland::{
         dmabuf::get_dmabuf,
         image_capture_source::ImageCaptureSource,
@@ -459,6 +459,10 @@ fn constraints_for_renderer(
         dma: None,
     };
 
+    if supports_xrgb_readback(renderer) {
+        constraints.shm.insert(0, ShmFormat::Xrgb8888);
+    }
+
     if (renderer as &dyn Borrow<GlesRenderer>)
         .borrow()
         .capabilities()
@@ -491,6 +495,31 @@ fn constraints_for_renderer(
     }
 
     constraints
+}
+
+fn supports_xrgb_readback(renderer: &mut GlowRenderer) -> bool {
+    struct XrgbReadback(bool);
+
+    if let Some(cached) = renderer.egl_context().user_data().get::<XrgbReadback>() {
+        return cached.0;
+    }
+
+    // Texture import support alone does not guarantee BGRA framebuffer readback.
+    let mut probe = || -> Result<(), GlesError> {
+        let size = Size::from((1, 1));
+        let mut buffer: GlesRenderbuffer = renderer.create_buffer(Fourcc::Xrgb8888, size)?;
+        let target = renderer.bind(&mut buffer)?;
+        let mapping =
+            renderer.copy_framebuffer(&target, Rectangle::from_size(size), Fourcc::Argb8888)?;
+        renderer.map_texture(&mapping)?;
+        Ok(())
+    };
+    let supported = probe().is_ok();
+    renderer
+        .egl_context()
+        .user_data()
+        .insert_if_missing_threadsafe(|| XrgbReadback(supported));
+    supported
 }
 
 /// Formats most screencast consumers handle natively, offered first. WebRTC, for
