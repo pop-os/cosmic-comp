@@ -15,9 +15,10 @@ use crate::{
     },
 };
 use cosmic_comp_config::{TileBehavior, workspace::WorkspaceLayout};
-use cosmic_config::ConfigSet;
+use cosmic_config::{ConfigGet, ConfigSet};
+use cosmic_settings_config::power::PowerButtonBehavior;
 use cosmic_settings_config::shortcuts;
-use cosmic_settings_config::shortcuts::action::{Direction, FocusDirection};
+use cosmic_settings_config::shortcuts::action::{Direction, FocusDirection, System};
 use smithay::{
     backend::input::InputTime,
     input::{Seat, pointer::MotionEvent},
@@ -1042,7 +1043,28 @@ impl State {
             }
 
             // Gets the configured command for a given system action.
-            Action::System(system) => {
+            Action::System(mut system) => {
+                // Check if user setting remaps the power button behavior.
+                if system == System::PowerOff {
+                    let power_button_behavior: PowerButtonBehavior = self
+                        .common
+                        .config
+                        .power_conf
+                        .get::<PowerButtonBehavior>("power_button_behavior")
+                        .unwrap_or_default();
+
+                    if power_button_behavior == PowerButtonBehavior::Nothing {
+                        return;
+                    }
+
+                    let mapped_behavior: System = match power_button_behavior {
+                        PowerButtonBehavior::Suspend => System::Suspend,
+                        PowerButtonBehavior::PowerOff => System::PowerOff,
+                        _ => system,
+                    };
+
+                    system = mapped_behavior;
+                }
                 if let Some(command) = self.common.config.system_actions.get(&system) {
                     self.spawn_command(command.clone());
                 }
