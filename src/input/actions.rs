@@ -14,7 +14,10 @@ use crate::{
         handlers::xdg_activation::ActivationContext, protocols::workspace::WorkspaceUpdateGuard,
     },
 };
-use cosmic_comp_config::{TileBehavior, workspace::WorkspaceLayout};
+use cosmic_comp_config::{
+    TileBehavior,
+    workspace::{WorkspaceLayout, WorkspaceMode},
+};
 use cosmic_config::ConfigSet;
 use cosmic_settings_config::shortcuts;
 use cosmic_settings_config::shortcuts::action::{Direction, FocusDirection};
@@ -543,6 +546,8 @@ impl State {
                     let res = {
                         let mut workspace_guard = self.common.workspace_state.update();
                         if propagate
+                            && self.common.config.cosmic_conf.workspaces.workspace_mode
+                                == WorkspaceMode::OutputBound
                             && let Some((serial, prev_output, prev_idx)) =
                                 shell.previous_workspace_idx.take()
                             && seat
@@ -637,8 +642,11 @@ impl State {
                             &self.common.event_loop_handle,
                         );
 
+                        // With shared rows, restoring the source output would move the target too
                         if is_move_action
                             && propagate
+                            && self.common.config.cosmic_conf.workspaces.workspace_mode
+                                == WorkspaceMode::OutputBound
                             && let Some((_, prev_output, prev_idx)) =
                                 shell.previous_workspace_idx.take()
                             && prev_output == focused_output
