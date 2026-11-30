@@ -449,17 +449,14 @@ impl State {
                     }
 
                     std::mem::drop(shell);
-                    ptr.relative_motion(
-                        self,
-                        under.clone(),
-                        &RelativeMotionEvent {
-                            delta: event.delta(),
-                            delta_unaccel: event.delta_unaccel(),
-                            time: event.time(),
-                        },
-                    );
+                    let rel_event = RelativeMotionEvent {
+                        delta: event.delta(),
+                        delta_unaccel: event.delta_unaccel(),
+                        time: event.time(),
+                    };
 
                     if pointer_locked {
+                        ptr.relative_motion(self, under, &rel_event);
                         ptr.frame(self);
                         return;
                     }
@@ -503,6 +500,7 @@ impl State {
                             .is_some_and(|marker| marker.get())
                             && output != current_output
                         {
+                            ptr.relative_motion(self, under, &rel_event);
                             ptr.frame(self);
                             return;
                         }
@@ -684,11 +682,14 @@ impl State {
 
                     drop(shell);
                     if pointer_confined && new_under.is_none() {
+                        ptr.relative_motion(self, under, &rel_event);
                         ptr.frame(self);
                         return;
                     }
 
                     let serial = SERIAL_COUNTER.next_serial();
+                    // Send wl_pointer.motion before relative_motion so Xwayland leaves
+                    // the master pointer in relative valuator mode at the end of the frame.
                     ptr.motion(
                         self,
                         new_under.clone(),
@@ -698,6 +699,7 @@ impl State {
                             time: event.time(),
                         },
                     );
+                    ptr.relative_motion(self, new_under.clone(), &rel_event);
                     ptr.frame(self);
 
                     // If pointer is now in a constraint region and window is in focused, activate it
