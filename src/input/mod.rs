@@ -2267,6 +2267,7 @@ impl State {
         conn: &smithay::reexports::reis::eis::Connection,
         keysym: u32,
         key_state: KeyState,
+        time: InputTime,
     ) {
         use smithay::wayland::input_method::InputMethodSeat;
         use smithay::wayland::text_input::TextInputSeat;
@@ -2343,7 +2344,7 @@ impl State {
         // Otherwise inject the keysym as a keycode tap via a temporary keymap delivered to just
         // the focused client (reaches non-text-input apps: terminals, games, ...). This never
         // touches the seat's own keyboard state.
-        keyboard.inject_text_keysyms(self, &[keysym]);
+        keyboard.inject_text_keysyms(self, &[keysym], time);
     }
 
     /// Determine is key event should be intercepted as a key binding, or forwarded to surface
