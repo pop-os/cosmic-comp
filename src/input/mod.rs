@@ -773,14 +773,28 @@ impl State {
                             .unwrap_or_else(|| seat.active_output());
                         (output, position)
                     } else {
-                        let output = seat.active_output();
-                        let output_geometry = output.geometry();
-                        let position = output_geometry.loc.to_f64()
-                            + smithay::backend::input::AbsolutePositionEvent::position_transformed(
-                                &event,
-                                output_geometry.size.as_logical(),
-                            )
-                            .as_global();
+                        // Map across the union of all outputs, which is what uinput
+                        // absolute pointers (RustDesk, WayVR, OpenTabletDriver)
+                        // normalise their range to. Mapping onto the active output
+                        // squeezes the whole desktop onto one monitor, and the
+                        // pointer can never leave it.
+                        // https://github.com/pop-os/cosmic-comp/issues/2984
+                        let (output, position) = {
+                            let shell = self.common.shell.read();
+                            let space = shell.global_space();
+                            let position = space.loc.to_f64()
+                                + smithay::backend::input::AbsolutePositionEvent::position_transformed(
+                                    &event,
+                                    space.size.as_logical(),
+                                )
+                                .as_global();
+                            let output = shell
+                                .outputs()
+                                .find(|o| o.geometry().to_f64().contains(position))
+                                .cloned()
+                                .unwrap_or_else(|| seat.active_output());
+                            (output, position)
+                        };
                         (output, position)
                     };
                     let serial = SERIAL_COUNTER.next_serial();
