@@ -519,7 +519,7 @@ pub fn cursor_elements<'a, 'frame, R>(
         let cursor_center = location.to_physical(scale).to_i32_round();
 
         if mode != CursorMode::None {
-            cursor::draw_cursor(
+            cursor::draw_pointer_cursor(
                 renderer,
                 seat,
                 location,

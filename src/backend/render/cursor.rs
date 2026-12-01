@@ -793,9 +793,10 @@ fn raster_size(needed: u32, base: u32) -> u32 {
 }
 
 #[profiling::function]
-pub fn draw_cursor<R>(
+pub fn draw_cursor_state<R>(
     renderer: &mut R,
-    seat: &Seat<State>,
+    cursor_status: &CursorImageStatus,
+    cursor_state: &mut CursorState,
     location: Point<f64, Logical>,
     scale: Scale<f64>,
     buffer_scale: f64,
@@ -807,17 +808,12 @@ pub fn draw_cursor<R>(
     R: Renderer + ImportMem + ImportAll + AsGlowRenderer,
     R::TextureId: Send + Clone + 'static,
 {
-    // draw the cursor as relevant
-    let cursor_status = seat.cursor_image_status();
-
-    let mut state = seat.cursor_state().lock().unwrap();
-
-    if state.hidden.is_some() {
+    if cursor_state.hidden.is_some() {
         return;
     }
 
-    let named_cursor = state.current_cursor.or(match cursor_status {
-        CursorImageStatus::Named(named_cursor) => Some(named_cursor),
+    let named_cursor = cursor_state.current_cursor.or(match cursor_status {
+        CursorImageStatus::Named(named_cursor) => Some(*named_cursor),
         _ => None,
     });
     if let Some(current_cursor) = named_cursor {
@@ -827,26 +823,30 @@ pub fn draw_cursor<R>(
 
         let output_scale = scale.x.max(scale.y);
         let integer_scale = (output_scale * buffer_scale).ceil() as u32;
-        let unmagnified_px = state.size() * (output_scale.ceil() as u32);
-        let size_px = raster_size(state.size() * integer_scale, unmagnified_px);
+        let unmagnified_px = cursor_state.size() * (output_scale.ceil() as u32);
+        let size_px = raster_size(cursor_state.size() * integer_scale, unmagnified_px);
 
         // Pick the frame to display without rasterizing, so a cache hit avoids
         // any SVG rendering. The `&Cursor` borrow is scoped to this block.
         let frame_idx = {
-            let cursor = state.get_named_cursor(current_cursor);
+            let cursor = cursor_state.get_named_cursor(current_cursor);
             cursor.frame_index(size_px, time.as_millis())
         };
         let key = (current_cursor, size_px, frame_idx);
 
         // Rasterize and upload this (shape, size, frame) only if not cached.
-        let index = match state.image_cache.iter().position(|frame| frame.key == key) {
+        let index = match cursor_state
+            .image_cache
+            .iter()
+            .position(|frame| frame.key == key)
+        {
             Some(index) => index,
             None => {
                 let image = {
-                    let cursor = state.get_named_cursor(current_cursor);
+                    let cursor = cursor_state.get_named_cursor(current_cursor);
                     cursor.render_frame(size_px, frame_idx)
                 };
-                let actual_scale = (image.size / state.size()).max(1);
+                let actual_scale = (image.size / cursor_state.size()).max(1);
                 let buffer = MemoryRenderBuffer::from_slice(
                     &image.pixels_rgba,
                     Fourcc::Argb8888,
@@ -855,22 +855,22 @@ pub fn draw_cursor<R>(
                     Transform::Normal,
                     None,
                 );
-                state.image_cache.push(CachedFrame {
+                cursor_state.image_cache.push(CachedFrame {
                     key,
                     image,
                     buffer,
                     unmagnified: size_px == unmagnified_px,
                 });
-                state.image_cache.len() - 1
+                cursor_state.image_cache.len() - 1
             }
         };
 
         let (frame, pointer_image) = {
-            let entry = &mut state.image_cache[index];
+            let entry = &mut cursor_state.image_cache[index];
             entry.unmagnified |= size_px == unmagnified_px;
             (entry.image.clone(), entry.buffer.clone())
         };
-        let actual_scale = (frame.size / state.size()).max(1);
+        let actual_scale = (frame.size / cursor_state.size()).max(1);
 
         let hotspot = Point::<i32, BufferCoords>::from((frame.xhot as i32, frame.yhot as i32))
             .to_logical(
@@ -878,7 +878,7 @@ pub fn draw_cursor<R>(
                 Transform::Normal,
                 &Size::from((frame.width as i32, frame.height as i32)),
             );
-        state.current_image = Some(frame);
+        cursor_state.current_image = Some(frame);
 
         push(
             CursorRenderElement::Static(
@@ -895,9 +895,44 @@ pub fn draw_cursor<R>(
             ),
             hotspot.to_physical_precise_round(scale),
         );
-    } else if let CursorImageStatus::Surface(ref wl_surface) = cursor_status {
+    } else if let CursorImageStatus::Surface(wl_surface) = cursor_status {
         draw_surface_cursor(renderer, wl_surface, location, scale, blur_strength, push);
     }
+}
+
+// Draw cursor for the pointer associated with the seat
+#[profiling::function]
+pub fn draw_pointer_cursor<R>(
+    renderer: &mut R,
+    seat: &Seat<State>,
+    location: Point<f64, Logical>,
+    scale: Scale<f64>,
+    buffer_scale: f64,
+    time: Time<Monotonic>,
+    blur_strength: usize,
+    draw_default: bool,
+    push: &mut dyn FnMut(CursorRenderElement<R>, Point<i32, Physical>),
+) where
+    R: Renderer + ImportMem + ImportAll + AsGlowRenderer,
+    R::TextureId: Send + Clone + 'static,
+{
+    // draw the cursor as relevant
+
+    let cursor_status = seat.cursor_image_status();
+    let mut cursor_state = seat.cursor_state().lock().unwrap();
+
+    draw_cursor_state(
+        renderer,
+        &cursor_status,
+        &mut cursor_state,
+        location,
+        scale,
+        buffer_scale,
+        time,
+        blur_strength,
+        draw_default,
+        push,
+    )
 }
 
 const ACTIVITY_THROTTLE: Duration = Duration::from_millis(100);
