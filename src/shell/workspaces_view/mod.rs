@@ -1,10 +1,14 @@
 use crate::backend::render::CursorMode;
 use crate::backend::render::ElementFilter;
+use crate::backend::render::IndicatorShader;
+use crate::backend::render::Key;
+use crate::backend::render::Usage;
 use crate::backend::render::element::CosmicElement;
 use crate::backend::render::{element::AsGlowRenderer, workspace_elements};
 use crate::shell::CosmicMappedRenderElement;
 use crate::shell::Shell;
 use crate::shell::WorkspaceRenderElement;
+use crate::utils::geometry::RectExt;
 use crate::utils::geometry::SizeExt;
 use crate::utils::iced::{IcedElement, IcedRenderElement, Program};
 use crate::utils::prelude::OutputExt;
@@ -176,6 +180,8 @@ impl WorkspacesViewState {
         now: Time<Monotonic>,
         output: &Output,
         scanout_node: Option<DrmNode>,
+        indicator_thickness: u8,
+        theme: &cosmic::theme::CosmicTheme,
     ) -> Result<Vec<WorkspacesViewRenderElement<R>>, RenderError<R::Error>>
     where
         R: AsGlowRenderer,
@@ -185,6 +191,8 @@ impl WorkspacesViewState {
         WorkspaceRenderElement<R>: RenderElement<R>,
     {
         let mut workspaces_view_elements = Vec::new();
+
+        let window_hint = crate::theme::active_window_hint(theme);
 
         let Some(workspace_set) = shell.workspaces.sets.get(output) else {
             // XXX?
@@ -252,6 +260,7 @@ impl WorkspacesViewState {
         }
 
         let output_size = output.geometry().size.as_logical();
+        let output_scale = output.current_scale().fractional_scale();
         let toplevels_x_offset = output_size.w / num_workspaces as i32;
         if let Some(space) = shell.active_space(output) {
             // TODO should we handle minimized windows differently?
@@ -300,6 +309,31 @@ impl WorkspacesViewState {
                     // TODO
                     &mut |_| {},
                 );
+
+                if mapped.is_activated(false) {
+                    let radius = mapped
+                        .corner_radius(mapped.geometry().size.as_logical(), indicator_thickness);
+                    let element =
+                        CosmicMappedRenderElement::FocusIndicator(IndicatorShader::focus_element(
+                            renderer,
+                            Key::Window(Usage::FocusIndicator, mapped.clone().key()),
+                            mapped.geometry().as_local(),
+                            indicator_thickness,
+                            radius,
+                            1.0, // alpha,
+                            output_scale,
+                            [window_hint.red, window_hint.green, window_hint.blue],
+                        ));
+                    let element = RescaleRenderElement::from_element(
+                        element,
+                        (0, 0).into(),
+                        ratio.x.min(ratio.y).min(1.0),
+                    );
+                    let element =
+                        RelocateRenderElement::from_element(element, location, Relocate::Relative);
+
+                    workspaces_view_elements.push(WorkspacesViewRenderElement::Mapped(element));
+                }
             }
         }
 

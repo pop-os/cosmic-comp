@@ -1064,7 +1064,16 @@ where
                 );
             }
             Stage::WorkspacesOverview(workspaces_view) => {
-                match workspaces_view.render(_gpu, renderer, shell, now, output, scanout_node) {
+                match workspaces_view.render(
+                    _gpu,
+                    renderer,
+                    shell,
+                    now,
+                    output,
+                    scanout_node,
+                    active_hint,
+                    theme.cosmic(),
+                ) {
                     Ok(elems) => elements.extend(
                         elems
                             .into_iter()
