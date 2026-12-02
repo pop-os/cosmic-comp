@@ -512,11 +512,10 @@ pub fn cursor_elements<'a, 'frame, R>(
 
         // Shake-to-find magnification, applied around the pointer tip.
         let cursor_magnification = seat
-            .user_data()
-            .get::<cursor::CursorState>()
-            .map_or(1.0, |s| {
-                s.lock().unwrap().animated_magnification(Instant::now())
-            });
+            .cursor_state()
+            .lock()
+            .unwrap()
+            .animated_magnification(Instant::now());
         let cursor_center = location.to_physical(scale).to_i32_round();
 
         if mode != CursorMode::None {

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::{
-    backend::render::cursor::CursorState,
     shell::{
         focus::target::PointerFocusTarget,
         grabs::{GrabStartData, GrabType, ReleaseMode},
@@ -60,21 +59,16 @@ impl IsAlive for ResizeForkTarget {
 
 impl PointerTarget<State> for ResizeForkTarget {
     fn enter(&self, seat: &Seat<State>, _data: &mut State, _event: &PointerMotionEvent) {
-        let user_data = seat.user_data();
-        let cursor_state = user_data.get::<CursorState>().unwrap();
-        cursor_state
-            .lock()
-            .unwrap()
-            .set_shape(match self.orientation {
-                Orientation::Horizontal => CursorIcon::RowResize,
-                Orientation::Vertical => CursorIcon::ColResize,
-            });
+        let mut cursor_state = seat.cursor_state().lock().unwrap();
+        cursor_state.set_shape(match self.orientation {
+            Orientation::Horizontal => CursorIcon::RowResize,
+            Orientation::Vertical => CursorIcon::ColResize,
+        });
     }
 
     fn leave(&self, seat: &Seat<State>, _data: &mut State, _serial: Serial, _time: InputTime) {
-        let user_data = seat.user_data();
-        let cursor_state = user_data.get::<CursorState>().unwrap();
-        cursor_state.lock().unwrap().unset_shape();
+        let mut cursor_state = seat.cursor_state().lock().unwrap();
+        cursor_state.unset_shape();
     }
 
     fn button(&self, seat: &Seat<State>, data: &mut State, event: &PointerButtonEvent) {
@@ -232,9 +226,8 @@ impl TabletToolTarget<State> for ResizeForkTarget {
         _data: &mut State,
         _tool_descriptor: &TabletToolDescriptor,
     ) {
-        let user_data = seat.user_data();
-        let cursor_state = user_data.get::<CursorState>().unwrap();
-        cursor_state.lock().unwrap().unset_shape();
+        let mut cursor_state = seat.cursor_state().lock().unwrap();
+        cursor_state.unset_shape();
     }
 
     fn proximity_in(
@@ -245,15 +238,11 @@ impl TabletToolTarget<State> for ResizeForkTarget {
         _tablet: &Tablet,
         _serial: Serial,
     ) {
-        let user_data = seat.user_data();
-        let cursor_state = user_data.get::<CursorState>().unwrap();
-        cursor_state
-            .lock()
-            .unwrap()
-            .set_shape(match self.orientation {
-                Orientation::Horizontal => CursorIcon::RowResize,
-                Orientation::Vertical => CursorIcon::ColResize,
-            });
+        let mut cursor_state = seat.cursor_state().lock().unwrap();
+        cursor_state.set_shape(match self.orientation {
+            Orientation::Horizontal => CursorIcon::RowResize,
+            Orientation::Vertical => CursorIcon::ColResize,
+        });
     }
     fn up(
         &self,

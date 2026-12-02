@@ -3,7 +3,7 @@
 use std::{any::Any, cell::RefCell, collections::HashMap, sync::Mutex};
 
 use crate::{
-    backend::render::cursor::{CursorState, CursorStateInner},
+    backend::render::cursor::CursorState,
     config::{Config, xkb_config_to_wl},
     input::{InputBackendId, ModifiersShortcutQueue, SupressedButtons, SupressedKeys},
     state::State,
@@ -227,7 +227,7 @@ pub fn create_seat(
     userdata.insert_if_missing_threadsafe(SeatMoveGrabState::default);
     userdata.insert_if_missing_threadsafe(SeatMenuGrabState::default);
     userdata.insert_if_missing_threadsafe(|| {
-        CursorState::new(CursorStateInner::new(config.cosmic_conf.cursor_size))
+        Mutex::new(CursorState::new(config.cosmic_conf.cursor_size))
     });
     userdata.insert_if_missing_threadsafe(|| ActiveOutput(Mutex::new(output.clone())));
     userdata.insert_if_missing_threadsafe(|| FocusedOutput(Mutex::new(None)));
@@ -300,6 +300,7 @@ pub trait SeatExt {
         loc: impl Into<Point<f64, Buffer>>,
         time: Time<Monotonic>,
     ) -> Option<CursorGeometry>;
+    fn cursor_state(&self) -> &Mutex<CursorState>;
     fn cursor_image_status(&self) -> CursorImageStatus;
     fn set_cursor_image_status(&self, status: CursorImageStatus);
 }
@@ -460,10 +461,8 @@ impl SeatExt for Seat<State> {
                 })
             }
             CursorImageStatus::Named(cursor_icon) => {
-                let seat_userdata = self.user_data();
-                seat_userdata.insert_if_missing_threadsafe(CursorState::default);
-                let state = seat_userdata.get::<CursorState>().unwrap();
-                let frame = state
+                let frame = self
+                    .cursor_state()
                     .lock()
                     .unwrap()
                     .get_named_cursor(cursor_icon)
@@ -479,6 +478,10 @@ impl SeatExt for Seat<State> {
             }
             CursorImageStatus::Hidden => None,
         }
+    }
+
+    fn cursor_state(&self) -> &Mutex<CursorState> {
+        self.user_data().get::<Mutex<CursorState>>().unwrap()
     }
 
     fn cursor_image_status(&self) -> CursorImageStatus {

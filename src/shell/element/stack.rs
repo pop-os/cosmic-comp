@@ -1,8 +1,8 @@
 use super::window::{Focus, RESIZE_BORDER};
 use crate::{
     backend::render::{
-        IndicatorShader, Key, Usage, cursor::CursorState, element::AsGlowRenderer,
-        shadow::ShadowShader, wayland::SurfaceRenderElement,
+        IndicatorShader, Key, Usage, element::AsGlowRenderer, shadow::ShadowShader,
+        wayland::SurfaceRenderElement,
     },
     hooks::{Decorations, HOOKS},
     shell::{
@@ -1500,12 +1500,7 @@ impl PointerTarget<State> for CosmicStack {
             };
             let _old_focus = p.swap_focus(Some(next));
 
-            let mut cursor_state = seat
-                .user_data()
-                .get::<CursorState>()
-                .unwrap()
-                .lock()
-                .unwrap();
+            let mut cursor_state = seat.cursor_state().lock().unwrap();
             cursor_state.set_shape(next.cursor_shape());
             seat.set_cursor_image_status(CursorImageStatus::default_named());
         });
@@ -1525,12 +1520,7 @@ impl PointerTarget<State> for CosmicStack {
             };
             let _previous = p.swap_focus(Some(next));
 
-            let mut cursor_state = seat
-                .user_data()
-                .get::<CursorState>()
-                .unwrap()
-                .lock()
-                .unwrap();
+            let mut cursor_state = seat.cursor_state().lock().unwrap();
             cursor_state.set_shape(next.cursor_shape());
             seat.set_cursor_image_status(CursorImageStatus::default_named());
         });
@@ -1615,12 +1605,7 @@ impl PointerTarget<State> for CosmicStack {
 
     fn leave(&self, seat: &Seat<State>, data: &mut State, serial: Serial, time: InputTime) {
         self.0.with_program(|p| {
-            let mut cursor_state = seat
-                .user_data()
-                .get::<CursorState>()
-                .unwrap()
-                .lock()
-                .unwrap();
+            let mut cursor_state = seat.cursor_state().lock().unwrap();
             cursor_state.unset_shape();
             let _previous = p.swap_focus(None);
         });
@@ -1793,12 +1778,7 @@ impl TabletToolTarget<State> for CosmicStack {
         tool_descriptor: &TabletToolDescriptor,
     ) {
         self.0.with_program(|p| {
-            let mut cursor_state = seat
-                .user_data()
-                .get::<CursorState>()
-                .unwrap()
-                .lock()
-                .unwrap();
+            let mut cursor_state = seat.cursor_state().lock().unwrap();
             cursor_state.unset_shape();
             let _previous = p.swap_focus(None);
         });
@@ -1887,12 +1867,7 @@ impl TabletToolTarget<State> for CosmicStack {
             };
             let _previous = p.swap_focus(Some(next));
 
-            let mut cursor_state = seat
-                .user_data()
-                .get::<CursorState>()
-                .unwrap()
-                .lock()
-                .unwrap();
+            let mut cursor_state = seat.cursor_state().lock().unwrap();
             cursor_state.set_shape(next.cursor_shape());
             seat.set_cursor_image_status(CursorImageStatus::default_named());
         });

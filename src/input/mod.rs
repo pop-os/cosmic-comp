@@ -396,14 +396,11 @@ impl State {
                         && seat
                             .get_pointer()
                             .is_some_and(|pointer| !pointer.is_grabbed())
-                        && let Some(cursor_state) =
-                            seat.user_data()
-                                .get::<crate::backend::render::cursor::CursorState>()
                     {
                         let active = {
-                            let mut cursor = cursor_state.lock().unwrap();
-                            cursor.detect_shake(event.delta(), std::time::Instant::now());
-                            cursor.is_magnifying()
+                            let mut cursor_state = seat.cursor_state().lock().unwrap();
+                            cursor_state.detect_shake(event.delta(), std::time::Instant::now());
+                            cursor_state.is_magnifying()
                         };
                         if active {
                             self.backend.schedule_render(&current_output);
