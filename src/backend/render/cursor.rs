@@ -462,6 +462,8 @@ pub enum HideReason {
     Typing,
     /// Touch input arrived while `after_touch` is enabled.
     Touch,
+    /// Tablet input arrived.
+    Tablet,
 }
 
 /// Whether a pointer event carries movement. A touch-hidden cursor comes back

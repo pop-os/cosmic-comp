@@ -1699,6 +1699,12 @@ impl State {
                             );
                         }
 
+                        crate::backend::render::cursor::hide_cursor_now(
+                            self,
+                            &seat,
+                            crate::backend::render::cursor::HideReason::Tablet,
+                        );
+
                         let frame = tool::AxisFrame {
                             pressure: event.pressure_has_changed().then(|| event.pressure()),
                             distance: event.distance_has_changed().then(|| event.distance()),
@@ -1803,6 +1809,12 @@ impl State {
                                 Focus::Keep,
                             );
                         }
+
+                        crate::backend::render::cursor::hide_cursor_now(
+                            self,
+                            &seat,
+                            crate::backend::render::cursor::HideReason::Tablet,
+                        );
 
                         let frame = tool::AxisFrame {
                             pressure: event.pressure_has_changed().then(|| event.pressure()),
@@ -1909,6 +1921,12 @@ impl State {
                     }
 
                     if let Some(tool) = seat.tablet_seat().get_tool(&event.tool()) {
+                        crate::backend::render::cursor::hide_cursor_now(
+                            self,
+                            &seat,
+                            crate::backend::render::cursor::HideReason::Tablet,
+                        );
+
                         let serial = SERIAL_COUNTER.next_serial();
                         match event.tip_state() {
                             TabletToolTipState::Down => {
@@ -1946,6 +1964,12 @@ impl State {
                 if let Some(seat) = maybe_seat {
                     self.common.idle_notifier_state.notify_activity(&seat);
                     if let Some(tool) = seat.tablet_seat().get_tool(&event.tool()) {
+                        crate::backend::render::cursor::hide_cursor_now(
+                            self,
+                            &seat,
+                            crate::backend::render::cursor::HideReason::Tablet,
+                        );
+
                         tool.button(
                             self,
                             &tool::ButtonEvent {
@@ -1955,7 +1979,6 @@ impl State {
                                 time: event.time(),
                             },
                         );
-
                         tool.frame(self, event.time());
                     }
                 }
