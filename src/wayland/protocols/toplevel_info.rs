@@ -33,12 +33,6 @@ use cosmic_protocols::toplevel_info::v1::server::{
 use tracing::error;
 
 pub trait Window: IsAlive + Clone + PartialEq + Send {
-    /// A weak reference type that does not keep the window alive.
-    ///
-    /// `ToplevelHandleStateInner` is stored in the user data of protocol
-    /// handles that clients may hold indefinitely. A strong reference there
-    /// would pin `Arc<WindowInner>` (and the GPU textures in the surface's
-    /// user data) long after the window has been destroyed.
     type Weak: Clone + Send + 'static;
 
     fn title(&self) -> String;
@@ -109,11 +103,7 @@ impl ToplevelStateInner {
 
 /// Per-handle state stored in each `ZcosmicToplevelHandleV1`'s user data.
 ///
-/// `window` is a *weak* reference: protocol handles persist until the client
-/// destroys them (cosmic-panel, cosmic-workspaces, and even cosmic-term itself
-/// bind this protocol and keep handles alive). Holding a strong `W` here used
-/// to keep `WindowInner` and all of its GPU textures alive forever, causing a
-/// monotonic VRAM/RSS leak every time a window was opened and closed.
+/// Stores weak window handle to break reference cycle.
 pub struct ToplevelHandleStateInner<W: Window> {
     outputs: Vec<Output>,
     geometry: Option<Rectangle<i32, Global>>,
