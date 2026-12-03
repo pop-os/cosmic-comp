@@ -3,13 +3,13 @@
 use std::{any::Any, cell::RefCell, collections::HashMap, sync::Mutex};
 
 use crate::{
-    backend::render::cursor::{CursorState, CursorStateInner},
+    backend::render::cursor::CursorState,
     config::{Config, xkb_config_to_wl},
     input::{InputBackendId, ModifiersShortcutQueue, SupressedButtons, SupressedKeys},
     state::State,
 };
 use smithay::{
-    backend::input::{Device, DeviceCapability},
+    backend::input::{Device, DeviceCapability, TabletToolDescriptor},
     desktop::utils::bbox_from_surface_tree,
     input::{
         Seat, SeatState,
@@ -227,7 +227,7 @@ pub fn create_seat(
     userdata.insert_if_missing_threadsafe(SeatMoveGrabState::default);
     userdata.insert_if_missing_threadsafe(SeatMenuGrabState::default);
     userdata.insert_if_missing_threadsafe(|| {
-        CursorState::new(CursorStateInner::new(config.cosmic_conf.cursor_size))
+        Mutex::new(CursorState::new(config.cosmic_conf.cursor_size))
     });
     userdata.insert_if_missing_threadsafe(|| ActiveOutput(Mutex::new(output.clone())));
     userdata.insert_if_missing_threadsafe(|| FocusedOutput(Mutex::new(None)));
@@ -300,8 +300,12 @@ pub trait SeatExt {
         loc: impl Into<Point<f64, Buffer>>,
         time: Time<Monotonic>,
     ) -> Option<CursorGeometry>;
+    fn cursor_state(&self) -> &Mutex<CursorState>;
     fn cursor_image_status(&self) -> CursorImageStatus;
     fn set_cursor_image_status(&self, status: CursorImageStatus);
+    fn tablet_cursors(
+        &self,
+    ) -> &Mutex<HashMap<TabletToolDescriptor, (CursorImageStatus, CursorState)>>;
 }
 
 impl SeatExt for Seat<State> {
@@ -460,10 +464,8 @@ impl SeatExt for Seat<State> {
                 })
             }
             CursorImageStatus::Named(cursor_icon) => {
-                let seat_userdata = self.user_data();
-                seat_userdata.insert_if_missing_threadsafe(CursorState::default);
-                let state = seat_userdata.get::<CursorState>().unwrap();
-                let frame = state
+                let frame = self
+                    .cursor_state()
                     .lock()
                     .unwrap()
                     .get_named_cursor(cursor_icon)
@@ -481,6 +483,10 @@ impl SeatExt for Seat<State> {
         }
     }
 
+    fn cursor_state(&self) -> &Mutex<CursorState> {
+        self.user_data().get::<Mutex<CursorState>>().unwrap()
+    }
+
     fn cursor_image_status(&self) -> CursorImageStatus {
         let lock = self.user_data().get::<Mutex<CursorImageStatus>>().unwrap();
         // Reset the cursor if the surface is no longer alive
@@ -496,5 +502,13 @@ impl SeatExt for Seat<State> {
     fn set_cursor_image_status(&self, status: CursorImageStatus) {
         let cursor_status = self.user_data().get::<Mutex<CursorImageStatus>>().unwrap();
         *cursor_status.lock().unwrap() = status;
+    }
+
+    fn tablet_cursors(
+        &self,
+    ) -> &Mutex<HashMap<TabletToolDescriptor, (CursorImageStatus, CursorState)>> {
+        self.user_data().get_or_insert_threadsafe::<Mutex<
+            HashMap<TabletToolDescriptor, (CursorImageStatus, CursorState)>,
+        >, _>(Default::default)
     }
 }

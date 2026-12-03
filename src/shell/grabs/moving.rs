@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::{
-    backend::render::{
-        BackdropShader, IndicatorShader, Key, Usage, cursor::CursorState, element::AsGlowRenderer,
-    },
+    backend::render::{BackdropShader, IndicatorShader, Key, Usage, element::AsGlowRenderer},
     shell::{
         CosmicMapped, CosmicSurface, Direction, ManagedLayer, ModalBehavior,
         element::{CosmicMappedRenderElement, stack_hover::StackHover},
@@ -864,8 +862,8 @@ impl MoveGrab {
             .unwrap() = Some(grab_state);
 
         {
-            let cursor_state = seat.user_data().get::<CursorState>().unwrap();
-            cursor_state.lock().unwrap().set_shape(CursorIcon::Grabbing);
+            let mut cursor_state = seat.cursor_state().lock().unwrap();
+            cursor_state.set_shape(CursorIcon::Grabbing);
         }
 
         MoveGrab {
@@ -1044,8 +1042,8 @@ impl Drop for MoveGrab {
             drop(shell);
 
             {
-                let cursor_state = seat.user_data().get::<CursorState>().unwrap();
-                cursor_state.lock().unwrap().unset_shape();
+                let mut cursor_state = seat.cursor_state().lock().unwrap();
+                cursor_state.unset_shape();
             }
 
             if let Some((mapped, position)) = position {

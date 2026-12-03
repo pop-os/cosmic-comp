@@ -1,7 +1,7 @@
 use crate::{
     backend::render::{
-        IndicatorShader, Key, Usage, cursor::CursorState, element::AsGlowRenderer,
-        shadow::ShadowShader, wayland::SurfaceRenderElement,
+        IndicatorShader, Key, Usage, element::AsGlowRenderer, shadow::ShadowShader,
+        wayland::SurfaceRenderElement,
     },
     hooks::{Decorations, HOOKS},
     shell::{
@@ -1019,8 +1019,8 @@ impl PointerTarget<State> for CosmicWindow {
 
                 let _ = p.swap_focus(Some(next));
 
-                let cursor_state = seat.user_data().get::<CursorState>().unwrap();
-                cursor_state.lock().unwrap().set_shape(next.cursor_shape());
+                let mut cursor_state = seat.cursor_state().lock().unwrap();
+                cursor_state.set_shape(next.cursor_shape());
                 seat.set_cursor_image_status(CursorImageStatus::default_named());
             }
         });
@@ -1043,8 +1043,8 @@ impl PointerTarget<State> for CosmicWindow {
                 };
                 let _previous = p.swap_focus(Some(next));
 
-                let cursor_state = seat.user_data().get::<CursorState>().unwrap();
-                cursor_state.lock().unwrap().set_shape(next.cursor_shape());
+                let mut cursor_state = seat.cursor_state().lock().unwrap();
+                cursor_state.set_shape(next.cursor_shape());
                 seat.set_cursor_image_status(CursorImageStatus::default_named());
             }
         });
@@ -1125,8 +1125,7 @@ impl PointerTarget<State> for CosmicWindow {
 
     fn leave(&self, seat: &Seat<State>, data: &mut State, serial: Serial, time: InputTime) {
         self.0.with_program(|p| {
-            let cursor_state = seat.user_data().get::<CursorState>().unwrap();
-            cursor_state.lock().unwrap().unset_shape();
+            seat.cursor_state().lock().unwrap().unset_shape();
             let _previous = p.swap_focus(None);
         });
         PointerTarget::leave(&self.0, seat, data, serial, time)
@@ -1256,8 +1255,10 @@ impl TabletToolTarget<State> for CosmicWindow {
         tool_descriptor: &TabletToolDescriptor,
     ) {
         self.0.with_program(|p| {
-            let cursor_state = seat.user_data().get::<CursorState>().unwrap();
-            cursor_state.lock().unwrap().unset_shape();
+            let mut tablet_cursors = seat.tablet_cursors().lock().unwrap();
+            if let Some((_, cursor_state)) = tablet_cursors.get_mut(tool_descriptor) {
+                cursor_state.unset_shape();
+            }
             let _previous = p.swap_focus(None);
         });
         TabletToolTarget::proximity_out(&self.0, seat, data, tool_descriptor)
@@ -1346,8 +1347,10 @@ impl TabletToolTarget<State> for CosmicWindow {
                 };
                 let _previous = p.swap_focus(Some(next));
 
-                let cursor_state = seat.user_data().get::<CursorState>().unwrap();
-                cursor_state.lock().unwrap().set_shape(next.cursor_shape());
+                seat.cursor_state()
+                    .lock()
+                    .unwrap()
+                    .set_shape(next.cursor_shape());
                 seat.set_cursor_image_status(CursorImageStatus::default_named());
             }
         });

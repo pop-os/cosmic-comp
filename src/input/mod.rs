@@ -58,11 +58,11 @@ use smithay::{
         keyboard::KeyboardHandle,
         keyboard::{FilterResult, KeyboardSource, KeysymHandle, ModifiersState},
         pointer::{
-            AxisFrame, ButtonEvent as PointerButtonEvent, Focus, GestureHoldBeginEvent,
-            GestureHoldEndEvent, GesturePinchBeginEvent, GesturePinchEndEvent,
-            GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent,
-            GestureSwipeUpdateEvent, MotionEvent as PointerMotionEvent, PointerGrab, PointerHandle,
-            RelativeMotionEvent,
+            AxisFrame, ButtonEvent as PointerButtonEvent, CursorImageStatus, Focus,
+            GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
+            GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent,
+            GestureSwipeEndEvent, GestureSwipeUpdateEvent, MotionEvent as PointerMotionEvent,
+            PointerGrab, PointerHandle, RelativeMotionEvent,
         },
         tablet::{TabletDescriptor, TabletSeatTrait, tool},
         touch::{DownEvent, MotionEvent as TouchMotionEvent, UpEvent},
@@ -264,6 +264,7 @@ impl State {
                                 .remove_tablet(&TabletDescriptor::from(&device));
                             if seat.tablet_seat().count_tablets() == 0 {
                                 seat.tablet_seat().clear_tools();
+                                seat.tablet_cursors().lock().unwrap().clear();
                             }
                         }
                         break;
@@ -396,14 +397,11 @@ impl State {
                         && seat
                             .get_pointer()
                             .is_some_and(|pointer| !pointer.is_grabbed())
-                        && let Some(cursor_state) =
-                            seat.user_data()
-                                .get::<crate::backend::render::cursor::CursorState>()
                     {
                         let active = {
-                            let mut cursor = cursor_state.lock().unwrap();
-                            cursor.detect_shake(event.delta(), std::time::Instant::now());
-                            cursor.is_magnifying()
+                            let mut cursor_state = seat.cursor_state().lock().unwrap();
+                            cursor_state.detect_shake(event.delta(), std::time::Instant::now());
+                            cursor_state.is_magnifying()
                         };
                         if active {
                             self.backend.schedule_render(&current_output);
@@ -1662,7 +1660,6 @@ impl State {
                     .cloned()
                 {
                     self.common.idle_notifier_state.notify_activity(&seat);
-                    notify_cursor_activity(self, &seat, PointerEventKind::Motion);
                     let Some(output) =
                         mapped_output_for_device(&self.common.config, &shell, &event.device())
                             .cloned()
@@ -1677,9 +1674,6 @@ impl State {
                         .map(|(target, pos)| (target, pos.as_logical()));
 
                     std::mem::drop(shell);
-
-                    let pointer = seat.get_pointer().unwrap();
-                    pointer.set_location(position.as_logical());
 
                     let tablet_seat = seat.tablet_seat();
 
@@ -1705,6 +1699,12 @@ impl State {
                                 Focus::Keep,
                             );
                         }
+
+                        crate::backend::render::cursor::hide_cursor_now(
+                            self,
+                            &seat,
+                            crate::backend::render::cursor::HideReason::Tablet,
+                        );
 
                         let frame = tool::AxisFrame {
                             pressure: event.pressure_has_changed().then(|| event.pressure()),
@@ -1766,7 +1766,6 @@ impl State {
                     .cloned()
                 {
                     self.common.idle_notifier_state.notify_activity(&seat);
-                    notify_cursor_activity(self, &seat, PointerEventKind::Motion);
                     let Some(output) =
                         mapped_output_for_device(&self.common.config, &shell, &event.device())
                             .cloned()
@@ -1782,16 +1781,17 @@ impl State {
 
                     std::mem::drop(shell);
 
-                    let pointer = seat.get_pointer().unwrap();
-                    pointer.set_location(position.as_logical());
-
                     let tablet_seat = seat.tablet_seat();
 
                     let tablet = tablet_seat.get_tablet(&TabletDescriptor::from(&event.device()));
                     let dh = self.common.display_handle.clone();
-                    let tool = tablet_seat
-                        .get_tool(&event.tool())
-                        .unwrap_or_else(|| tablet_seat.add_wp_tool(self, &dh, &event.tool()));
+                    let tool = tablet_seat.get_tool(&event.tool()).unwrap_or_else(|| {
+                        seat.tablet_cursors().lock().unwrap().insert(
+                            event.tool(),
+                            (CursorImageStatus::default_named(), Default::default()),
+                        );
+                        tablet_seat.add_wp_tool(self, &dh, &event.tool())
+                    });
 
                     if let Some(tablet) = tablet {
                         let serial = SERIAL_COUNTER.next_serial();
@@ -1814,6 +1814,12 @@ impl State {
                                 Focus::Keep,
                             );
                         }
+
+                        crate::backend::render::cursor::hide_cursor_now(
+                            self,
+                            &seat,
+                            crate::backend::render::cursor::HideReason::Tablet,
+                        );
 
                         let frame = tool::AxisFrame {
                             pressure: event.pressure_has_changed().then(|| event.pressure()),
@@ -1850,17 +1856,6 @@ impl State {
                                         time: event.time(),
                                     },
                                 );
-                                if let Some(pointer) = seat.get_pointer() {
-                                    pointer.motion(
-                                        self,
-                                        None,
-                                        &PointerMotionEvent {
-                                            location: position.as_logical(),
-                                            serial,
-                                            time: event.time(),
-                                        },
-                                    );
-                                }
                             }
                         }
 
@@ -1915,7 +1910,6 @@ impl State {
                     .cloned();
                 if let Some(seat) = maybe_seat {
                     self.common.idle_notifier_state.notify_activity(&seat);
-                    notify_cursor_activity(self, &seat, PointerEventKind::Other);
 
                     let serial = SERIAL_COUNTER.next_serial();
                     let output = seat.active_output();
@@ -1932,6 +1926,12 @@ impl State {
                     }
 
                     if let Some(tool) = seat.tablet_seat().get_tool(&event.tool()) {
+                        crate::backend::render::cursor::hide_cursor_now(
+                            self,
+                            &seat,
+                            crate::backend::render::cursor::HideReason::Tablet,
+                        );
+
                         let serial = SERIAL_COUNTER.next_serial();
                         match event.tip_state() {
                             TabletToolTipState::Down => {
@@ -1968,8 +1968,13 @@ impl State {
                     .cloned();
                 if let Some(seat) = maybe_seat {
                     self.common.idle_notifier_state.notify_activity(&seat);
-                    notify_cursor_activity(self, &seat, PointerEventKind::Other);
                     if let Some(tool) = seat.tablet_seat().get_tool(&event.tool()) {
+                        crate::backend::render::cursor::hide_cursor_now(
+                            self,
+                            &seat,
+                            crate::backend::render::cursor::HideReason::Tablet,
+                        );
+
                         tool.button(
                             self,
                             &tool::ButtonEvent {
@@ -1979,7 +1984,6 @@ impl State {
                                 time: event.time(),
                             },
                         );
-
                         tool.frame(self, event.time());
                     }
                 }

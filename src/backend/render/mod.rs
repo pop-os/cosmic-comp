@@ -76,7 +76,7 @@ use smithay::{
         },
     },
     desktop::utils::bbox_from_surface_tree,
-    input::Seat,
+    input::{Seat, tablet::TabletSeatTrait},
     output::{Output, OutputModeSource, OutputNoMode},
     utils::{
         IsAlive, Logical, Monotonic, Physical, Point, Rectangle, Scale, Size, Time, Transform,
@@ -504,107 +504,150 @@ pub fn cursor_elements<'a, 'frame, R>(
         .unwrap_or_else(|| ((0., 0.).into(), 1.));
 
     for seat in seats {
-        let pointer = match seat.get_pointer() {
-            Some(ptr) => ptr,
-            None => continue,
-        };
-        let location = pointer.current_location() - output.current_location().to_f64();
+        if let Some(pointer) = seat.get_pointer() {
+            let location = pointer.current_location() - output.current_location().to_f64();
 
-        // Shake-to-find magnification, applied around the pointer tip.
-        let cursor_magnification = seat
-            .user_data()
-            .get::<cursor::CursorState>()
-            .map_or(1.0, |s| {
-                s.lock().unwrap().animated_magnification(Instant::now())
-            });
-        let cursor_center = location.to_physical(scale).to_i32_round();
+            // Shake-to-find magnification, applied around the pointer tip.
+            let cursor_magnification = seat
+                .cursor_state()
+                .lock()
+                .unwrap()
+                .animated_magnification(Instant::now());
+            let cursor_center = location.to_physical(scale).to_i32_round();
 
-        if mode != CursorMode::None {
-            cursor::draw_cursor(
-                renderer,
-                seat,
-                location,
-                scale.into(),
-                zoom_scale * cursor_magnification as f64,
-                now,
-                blur_strength,
-                mode != CursorMode::NotDefault,
-                &mut |elem, hotspot| {
-                    push(CosmicElement::Cursor(RescaleRenderElement::from_element(
-                        RescaleRenderElement::from_element(
-                            RelocateRenderElement::from_element(
-                                elem,
-                                Point::from((-hotspot.x, -hotspot.y)),
-                                Relocate::Relative,
+            if mode != CursorMode::None {
+                cursor::draw_pointer_cursor(
+                    renderer,
+                    seat,
+                    location,
+                    scale.into(),
+                    zoom_scale * cursor_magnification as f64,
+                    now,
+                    blur_strength,
+                    mode != CursorMode::NotDefault,
+                    &mut |elem, hotspot| {
+                        push(CosmicElement::Cursor(RescaleRenderElement::from_element(
+                            RescaleRenderElement::from_element(
+                                RelocateRenderElement::from_element(
+                                    elem,
+                                    Point::from((-hotspot.x, -hotspot.y)),
+                                    Relocate::Relative,
+                                ),
+                                cursor_center,
+                                cursor_magnification as f64,
                             ),
-                            cursor_center,
-                            cursor_magnification as f64,
-                        ),
+                            focal_point
+                                .as_logical()
+                                .to_physical(output.current_scale().fractional_scale())
+                                .to_i32_round(),
+                            zoom_scale,
+                        )))
+                    },
+                );
+            }
+
+            if !exclude_dnd_icon && let Some(dnd_icon) = get_dnd_icon(seat) {
+                cursor::draw_dnd_icon(
+                    renderer,
+                    &dnd_icon.surface,
+                    (location + dnd_icon.offset.to_f64()).to_i32_round(),
+                    scale,
+                    blur_strength,
+                    &mut |elem| push(CosmicElement::Dnd(elem)),
+                );
+            }
+
+            let theme = theme.cosmic();
+            if let Some(grab_state) = seat
+                .user_data()
+                .get::<SeatMoveGrabState>()
+                .unwrap()
+                .lock()
+                .unwrap()
+                .as_ref()
+            {
+                grab_state.render(renderer, output, theme, scanout_node, &mut |elem| {
+                    push(CosmicElement::MoveGrab(RescaleRenderElement::from_element(
+                        elem,
                         focal_point
                             .as_logical()
                             .to_physical(output.current_scale().fractional_scale())
                             .to_i32_round(),
                         zoom_scale,
-                    )))
-                },
-            );
+                    )));
+                })
+            }
+
+            if let Some(grab_state) = seat
+                .user_data()
+                .get::<SeatMenuGrabState>()
+                .unwrap()
+                .lock()
+                .unwrap()
+                .as_ref()
+            {
+                let should_scale = !grab_state.is_in_screen_space();
+                grab_state.render(renderer, output, &mut |elem| {
+                    push(CosmicElement::MoveGrab(RescaleRenderElement::from_element(
+                        elem.into(),
+                        if should_scale {
+                            focal_point
+                                .as_logical()
+                                .to_physical(output.current_scale().fractional_scale())
+                                .to_i32_round()
+                        } else {
+                            Point::from((0, 0))
+                        },
+                        if should_scale { zoom_scale } else { 1.0 },
+                    )));
+                })
+            }
         }
 
-        if !exclude_dnd_icon && let Some(dnd_icon) = get_dnd_icon(seat) {
-            cursor::draw_dnd_icon(
-                renderer,
-                &dnd_icon.surface,
-                (location + dnd_icon.offset.to_f64()).to_i32_round(),
-                scale,
-                blur_strength,
-                &mut |elem| push(CosmicElement::Dnd(elem)),
-            );
-        }
+        let mut tablet_cursors = seat.tablet_cursors().lock().unwrap();
+        for (descriptor, tool) in seat.tablet_seat().get_tools().into_iter() {
+            if let Some(mut location) = tool.current_location() {
+                location -= output.current_location().to_f64();
 
-        let theme = theme.cosmic();
-        if let Some(grab_state) = seat
-            .user_data()
-            .get::<SeatMoveGrabState>()
-            .unwrap()
-            .lock()
-            .unwrap()
-            .as_ref()
-        {
-            grab_state.render(renderer, output, theme, scanout_node, &mut |elem| {
-                push(CosmicElement::MoveGrab(RescaleRenderElement::from_element(
-                    elem,
-                    focal_point
-                        .as_logical()
-                        .to_physical(output.current_scale().fractional_scale())
-                        .to_i32_round(),
+                let Some((cursor_status, cursor_state)) = tablet_cursors.get_mut(&descriptor)
+                else {
+                    continue;
+                };
+
+                let cursor_magnification = cursor_state.animated_magnification(Instant::now());
+
+                let cursor_center = location.to_physical(scale).to_i32_round();
+
+                cursor::draw_cursor_state(
+                    renderer,
+                    cursor_status,
+                    cursor_state,
+                    location,
+                    scale.into(),
                     zoom_scale,
-                )));
-            })
-        }
-
-        if let Some(grab_state) = seat
-            .user_data()
-            .get::<SeatMenuGrabState>()
-            .unwrap()
-            .lock()
-            .unwrap()
-            .as_ref()
-        {
-            let should_scale = !grab_state.is_in_screen_space();
-            grab_state.render(renderer, output, &mut |elem| {
-                push(CosmicElement::MoveGrab(RescaleRenderElement::from_element(
-                    elem.into(),
-                    if should_scale {
-                        focal_point
-                            .as_logical()
-                            .to_physical(output.current_scale().fractional_scale())
-                            .to_i32_round()
-                    } else {
-                        Point::from((0, 0))
+                    now,
+                    blur_strength,
+                    mode != CursorMode::NotDefault,
+                    &mut |elem, hotspot| {
+                        push(CosmicElement::Cursor(RescaleRenderElement::from_element(
+                            RescaleRenderElement::from_element(
+                                RelocateRenderElement::from_element(
+                                    elem,
+                                    Point::from((-hotspot.x, -hotspot.y)),
+                                    Relocate::Relative,
+                                ),
+                                cursor_center,
+                                cursor_magnification as f64,
+                            ),
+                            focal_point
+                                .as_logical()
+                                .to_physical(output.current_scale().fractional_scale())
+                                .to_i32_round(),
+                            zoom_scale,
+                        )))
                     },
-                    if should_scale { zoom_scale } else { 1.0 },
-                )));
-            })
+                );
+            }
         }
     }
 }

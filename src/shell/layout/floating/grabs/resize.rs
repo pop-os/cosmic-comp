@@ -3,7 +3,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::{
-    backend::render::cursor::CursorState,
     shell::{
         element::CosmicMapped,
         focus::target::PointerFocusTarget,
@@ -558,8 +557,8 @@ impl ResizeSurfaceGrab {
             _ => None,
         };
         if let Some(shape) = shape {
-            let cursor_state = seat.user_data().get::<CursorState>().unwrap();
-            cursor_state.lock().unwrap().set_shape(shape);
+            let mut cursor_state = seat.cursor_state().lock().unwrap();
+            cursor_state.set_shape(shape);
         }
 
         ResizeSurfaceGrab {
@@ -694,7 +693,7 @@ impl ResizeSurfaceGrab {
 
 impl Drop for ResizeSurfaceGrab {
     fn drop(&mut self) {
-        let cursor_state = self.seat.user_data().get::<CursorState>().unwrap();
-        cursor_state.lock().unwrap().unset_shape();
+        let mut cursor_state = self.seat.cursor_state().lock().unwrap();
+        cursor_state.unset_shape();
     }
 }

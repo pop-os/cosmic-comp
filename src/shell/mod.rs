@@ -1647,15 +1647,10 @@ impl Common {
         });
         let now = Instant::now();
         for seat in shell.seats.iter() {
-            if let Some(cursor_state) = seat
-                .user_data()
-                .get::<crate::backend::render::cursor::CursorState>()
-            {
-                cursor_state
-                    .lock()
-                    .unwrap()
-                    .drop_magnified_frames(now, zoomed);
-            }
+            seat.cursor_state()
+                .lock()
+                .unwrap()
+                .drop_magnified_frames(now, zoomed);
         }
     }
 
@@ -2444,11 +2439,10 @@ impl Shell {
                         .is_some_and(|state| state.lock().unwrap().is_animating())
                 })
             })
-            || self.seats.iter().any(|seat| {
-                seat.user_data()
-                    .get::<crate::backend::render::cursor::CursorState>()
-                    .is_some_and(|state| state.lock().unwrap().is_magnifying())
-            })
+            || self
+                .seats
+                .iter()
+                .any(|seat| seat.cursor_state().lock().unwrap().is_magnifying())
     }
 
     pub fn update_animations(&mut self) -> HashMap<ClientId, Client> {

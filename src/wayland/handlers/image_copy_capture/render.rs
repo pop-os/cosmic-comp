@@ -636,7 +636,7 @@ pub fn render_window_to_buffer(
 
         if let Some(location) = location {
             if draw_cursor {
-                cursor::draw_cursor(
+                cursor::draw_pointer_cursor(
                     renderer,
                     &seat,
                     location,
@@ -860,7 +860,7 @@ pub fn render_cursor_to_buffer(
             .map(WindowCaptureElement::from)
             .collect();
 
-        cursor::draw_cursor(
+        cursor::draw_pointer_cursor(
             renderer,
             seat,
             Point::from((0.0, 0.0)),

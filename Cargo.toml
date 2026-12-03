@@ -145,5 +145,6 @@ inherits = "release"
 lto = "fat"
 
 [patch.crates-io]
-smithay = { git = "https://github.com/smithay/smithay.git", rev = "840be4e" }
+# smithay = { git = "https://github.com/smithay/smithay.git", rev = "840be4e" }
+smithay = { git = "https://github.com/ids1024/smithay.git", branch = "tablet" }
 smithay-egui = { git = "https://github.com/Smithay/smithay-egui.git", rev = "6511552" }

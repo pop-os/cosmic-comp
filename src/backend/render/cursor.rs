@@ -462,6 +462,8 @@ pub enum HideReason {
     Typing,
     /// Touch input arrived while `after_touch` is enabled.
     Touch,
+    /// Tablet input arrived.
+    Tablet,
 }
 
 /// Whether a pointer event carries movement. A touch-hidden cursor comes back
@@ -479,8 +481,7 @@ impl HideReason {
     }
 }
 
-pub type CursorState = Mutex<CursorStateInner>;
-pub struct CursorStateInner {
+pub struct CursorState {
     current_cursor: Option<CursorIcon>,
 
     cursor_theme: CursorTheme,
@@ -547,7 +548,7 @@ fn same_direction(a: f64, b: f64) -> bool {
         || (a <= SHAKE_SAME_SIGN_TOLERANCE && b <= SHAKE_SAME_SIGN_TOLERANCE)
 }
 
-impl CursorStateInner {
+impl CursorState {
     pub fn set_shape(&mut self, shape: CursorIcon) {
         self.current_cursor = Some(shape);
     }
@@ -708,12 +709,10 @@ impl CursorStateInner {
 pub fn reload_cursors(state: &mut crate::state::State) {
     let seats: Vec<_> = state.common.shell.read().seats.iter().cloned().collect();
     for seat in seats {
-        if let Some(cursor_state) = seat.user_data().get::<CursorState>() {
-            cursor_state
-                .lock()
-                .unwrap()
-                .reload_theme(state.common.config.cosmic_conf.cursor_size);
-        }
+        seat.cursor_state()
+            .lock()
+            .unwrap()
+            .reload_theme(state.common.config.cosmic_conf.cursor_size);
     }
     state.common.update_xwayland_settings();
     let outputs: Vec<_> = state.common.shell.read().outputs().cloned().collect();
@@ -743,17 +742,17 @@ pub fn load_cursor_theme(size: Option<u32>) -> (CursorTheme, u32) {
     (CursorTheme::load(&name), size)
 }
 
-impl Default for CursorStateInner {
-    fn default() -> CursorStateInner {
-        CursorStateInner::new(None)
+impl Default for CursorState {
+    fn default() -> CursorState {
+        CursorState::new(None)
     }
 }
 
-impl CursorStateInner {
+impl CursorState {
     /// A cursor state using the configured `size` (see [`load_cursor_env`]).
-    pub fn new(size: Option<u32>) -> CursorStateInner {
+    pub fn new(size: Option<u32>) -> CursorState {
         let (theme, size) = load_cursor_theme(size);
-        CursorStateInner {
+        CursorState {
             current_cursor: None,
 
             cursor_size: size,
@@ -796,9 +795,10 @@ fn raster_size(needed: u32, base: u32) -> u32 {
 }
 
 #[profiling::function]
-pub fn draw_cursor<R>(
+pub fn draw_cursor_state<R>(
     renderer: &mut R,
-    seat: &Seat<State>,
+    cursor_status: &CursorImageStatus,
+    cursor_state: &mut CursorState,
     location: Point<f64, Logical>,
     scale: Scale<f64>,
     buffer_scale: f64,
@@ -810,19 +810,12 @@ pub fn draw_cursor<R>(
     R: Renderer + ImportMem + ImportAll + AsGlowRenderer,
     R::TextureId: Send + Clone + 'static,
 {
-    // draw the cursor as relevant
-    let cursor_status = seat.cursor_image_status();
-
-    let seat_userdata = seat.user_data();
-    let mut state_ref = seat_userdata.get::<CursorState>().unwrap().lock().unwrap();
-    let state = &mut *state_ref;
-
-    if state.hidden.is_some() {
+    if cursor_state.hidden.is_some() {
         return;
     }
 
-    let named_cursor = state.current_cursor.or(match cursor_status {
-        CursorImageStatus::Named(named_cursor) => Some(named_cursor),
+    let named_cursor = cursor_state.current_cursor.or(match cursor_status {
+        CursorImageStatus::Named(named_cursor) => Some(*named_cursor),
         _ => None,
     });
     if let Some(current_cursor) = named_cursor {
@@ -832,26 +825,30 @@ pub fn draw_cursor<R>(
 
         let output_scale = scale.x.max(scale.y);
         let integer_scale = (output_scale * buffer_scale).ceil() as u32;
-        let unmagnified_px = state.size() * (output_scale.ceil() as u32);
-        let size_px = raster_size(state.size() * integer_scale, unmagnified_px);
+        let unmagnified_px = cursor_state.size() * (output_scale.ceil() as u32);
+        let size_px = raster_size(cursor_state.size() * integer_scale, unmagnified_px);
 
         // Pick the frame to display without rasterizing, so a cache hit avoids
         // any SVG rendering. The `&Cursor` borrow is scoped to this block.
         let frame_idx = {
-            let cursor = state.get_named_cursor(current_cursor);
+            let cursor = cursor_state.get_named_cursor(current_cursor);
             cursor.frame_index(size_px, time.as_millis())
         };
         let key = (current_cursor, size_px, frame_idx);
 
         // Rasterize and upload this (shape, size, frame) only if not cached.
-        let index = match state.image_cache.iter().position(|frame| frame.key == key) {
+        let index = match cursor_state
+            .image_cache
+            .iter()
+            .position(|frame| frame.key == key)
+        {
             Some(index) => index,
             None => {
                 let image = {
-                    let cursor = state.get_named_cursor(current_cursor);
+                    let cursor = cursor_state.get_named_cursor(current_cursor);
                     cursor.render_frame(size_px, frame_idx)
                 };
-                let actual_scale = (image.size / state.size()).max(1);
+                let actual_scale = (image.size / cursor_state.size()).max(1);
                 let buffer = MemoryRenderBuffer::from_slice(
                     &image.pixels_rgba,
                     Fourcc::Argb8888,
@@ -860,22 +857,22 @@ pub fn draw_cursor<R>(
                     Transform::Normal,
                     None,
                 );
-                state.image_cache.push(CachedFrame {
+                cursor_state.image_cache.push(CachedFrame {
                     key,
                     image,
                     buffer,
                     unmagnified: size_px == unmagnified_px,
                 });
-                state.image_cache.len() - 1
+                cursor_state.image_cache.len() - 1
             }
         };
 
         let (frame, pointer_image) = {
-            let entry = &mut state.image_cache[index];
+            let entry = &mut cursor_state.image_cache[index];
             entry.unmagnified |= size_px == unmagnified_px;
             (entry.image.clone(), entry.buffer.clone())
         };
-        let actual_scale = (frame.size / state.size()).max(1);
+        let actual_scale = (frame.size / cursor_state.size()).max(1);
 
         let hotspot = Point::<i32, BufferCoords>::from((frame.xhot as i32, frame.yhot as i32))
             .to_logical(
@@ -883,7 +880,7 @@ pub fn draw_cursor<R>(
                 Transform::Normal,
                 &Size::from((frame.width as i32, frame.height as i32)),
             );
-        state.current_image = Some(frame);
+        cursor_state.current_image = Some(frame);
 
         push(
             CursorRenderElement::Static(
@@ -900,9 +897,44 @@ pub fn draw_cursor<R>(
             ),
             hotspot.to_physical_precise_round(scale),
         );
-    } else if let CursorImageStatus::Surface(ref wl_surface) = cursor_status {
+    } else if let CursorImageStatus::Surface(wl_surface) = cursor_status {
         draw_surface_cursor(renderer, wl_surface, location, scale, blur_strength, push);
     }
+}
+
+// Draw cursor for the pointer associated with the seat
+#[profiling::function]
+pub fn draw_pointer_cursor<R>(
+    renderer: &mut R,
+    seat: &Seat<State>,
+    location: Point<f64, Logical>,
+    scale: Scale<f64>,
+    buffer_scale: f64,
+    time: Time<Monotonic>,
+    blur_strength: usize,
+    draw_default: bool,
+    push: &mut dyn FnMut(CursorRenderElement<R>, Point<i32, Physical>),
+) where
+    R: Renderer + ImportMem + ImportAll + AsGlowRenderer,
+    R::TextureId: Send + Clone + 'static,
+{
+    // draw the cursor as relevant
+
+    let cursor_status = seat.cursor_image_status();
+    let mut cursor_state = seat.cursor_state().lock().unwrap();
+
+    draw_cursor_state(
+        renderer,
+        &cursor_status,
+        &mut cursor_state,
+        location,
+        scale,
+        buffer_scale,
+        time,
+        blur_strength,
+        draw_default,
+        push,
+    )
 }
 
 const ACTIVITY_THROTTLE: Duration = Duration::from_millis(100);
@@ -910,14 +942,12 @@ const ACTIVITY_THROTTLE: Duration = Duration::from_millis(100);
 /// Reveal the cursor if this event should, and (re)arm the idle-hide timer.
 /// Returns true if the cursor was previously hidden and is now visible.
 pub fn notify_cursor_activity(state: &State, seat: &Seat<State>, kind: PointerEventKind) -> bool {
-    let cursor_state = seat.user_data().get::<CursorState>().unwrap();
-
     let revealed = {
-        let mut inner = cursor_state.lock().unwrap();
-        inner.last_pointer_activity = Instant::now();
-        match inner.hidden {
+        let mut cursor_state = seat.cursor_state().lock().unwrap();
+        cursor_state.last_pointer_activity = Instant::now();
+        match cursor_state.hidden {
             Some(reason) if reason.revealed_by(kind) => {
-                inner.hidden = None;
+                cursor_state.hidden = None;
                 true
             }
             // Still hidden on purpose: leave the timer alone.
@@ -943,25 +973,24 @@ pub fn notify_cursor_activity(state: &State, seat: &Seat<State>, kind: PointerEv
 pub fn refresh_idle_timer(state: &State, seat: &Seat<State>) {
     let config = state.common.config.cosmic_conf.cursor_hide;
     let loop_handle = &state.common.event_loop_handle;
-    let cursor_state = seat.user_data().get::<CursorState>().unwrap();
     let now = Instant::now();
 
     let (old_token, since_activity) = {
-        let mut inner = cursor_state.lock().unwrap();
-        if inner.hidden.is_some() {
+        let mut cursor_state = seat.cursor_state().lock().unwrap();
+        if cursor_state.hidden.is_some() {
             return;
         }
         // Coalesce bursts from high-frequency pointers.
-        let throttled = inner.idle_timer.is_some()
-            && inner
+        let throttled = cursor_state.idle_timer.is_some()
+            && cursor_state
                 .last_armed
                 .is_some_and(|t| now.duration_since(t) < ACTIVITY_THROTTLE);
         if throttled {
             return;
         }
-        let since_activity = now.duration_since(inner.last_pointer_activity);
-        inner.last_armed = None;
-        (inner.idle_timer.take(), since_activity)
+        let since_activity = now.duration_since(cursor_state.last_pointer_activity);
+        cursor_state.last_armed = None;
+        (cursor_state.idle_timer.take(), since_activity)
     };
 
     if let Some(token) = old_token {
@@ -976,9 +1005,9 @@ pub fn refresh_idle_timer(state: &State, seat: &Seat<State>) {
     let timer_seat = seat.clone();
     match loop_handle.insert_source(timer, move |_, _, state| on_idle_timer(state, &timer_seat)) {
         Ok(token) => {
-            let mut inner = cursor_state.lock().unwrap();
-            inner.idle_timer = Some(token);
-            inner.last_armed = Some(now);
+            let mut cursor_state = seat.cursor_state().lock().unwrap();
+            cursor_state.idle_timer = Some(token);
+            cursor_state.last_armed = Some(now);
         }
         // `idle_timer` stays `None`, so the next activity is unthrottled and retries.
         Err(err) => warn!(?err, "Failed to arm the cursor idle-hide timer"),
@@ -998,7 +1027,7 @@ fn fullscreen_focused(seat: &Seat<State>) -> bool {
 fn on_idle_timer(state: &mut State, seat: &Seat<State>) -> TimeoutAction {
     let config = state.common.config.cosmic_conf.cursor_hide;
     let fullscreen = fullscreen_focused(seat);
-    let cursor_state = seat.user_data().get::<CursorState>().unwrap();
+    let cursor_state = seat.cursor_state();
 
     let elapsed = {
         let inner = cursor_state.lock().unwrap();
@@ -1027,9 +1056,8 @@ fn on_idle_timer(state: &mut State, seat: &Seat<State>) -> TimeoutAction {
 pub fn hide_cursor_now(state: &mut State, seat: &Seat<State>, reason: HideReason) {
     let loop_handle = state.common.event_loop_handle.clone();
     let token = {
-        let cursor_state = seat.user_data().get::<CursorState>().unwrap();
-        let mut inner = cursor_state.lock().unwrap();
-        inner.idle_timer.take()
+        let mut cursor_state = seat.cursor_state().lock().unwrap();
+        cursor_state.idle_timer.take()
     };
     if let Some(token) = token {
         loop_handle.remove(token);
@@ -1039,19 +1067,21 @@ pub fn hide_cursor_now(state: &mut State, seat: &Seat<State>, reason: HideReason
 
 fn hide_cursor(state: &mut State, seat: &Seat<State>, reason: HideReason) {
     let grabbed = seat.get_pointer().is_some_and(|ptr| ptr.is_grabbed());
-    let cursor_state = seat.user_data().get::<CursorState>().unwrap();
     {
-        let mut inner = cursor_state.lock().unwrap();
+        let mut cursor_state = seat.cursor_state().lock().unwrap();
         // Every caller has already disposed of the timer source, so clear the
         // bookkeeping before the grab check rather than only on success.
-        inner.idle_timer = None;
-        inner.last_armed = None;
+        cursor_state.idle_timer = None;
+        cursor_state.last_armed = None;
         // The reason only ever tightens: `Touch` waits for real movement, so a
         // later trigger must not relax it back to click-or-scroll.
-        if grabbed || inner.hidden == Some(reason) || inner.hidden == Some(HideReason::Touch) {
+        if grabbed
+            || cursor_state.hidden == Some(reason)
+            || cursor_state.hidden == Some(HideReason::Touch)
+        {
             return;
         }
-        inner.hidden = Some(reason);
+        cursor_state.hidden = Some(reason);
     }
     let outputs: Vec<_> = state.common.shell.read().outputs().cloned().collect();
     for output in outputs {
