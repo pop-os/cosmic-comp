@@ -1182,7 +1182,7 @@ impl InnerDevice {
                     EGLContext::new_shared_with_priority(
                         &egl.display,
                         &egl.context,
-                        ContextPriority::High,
+                        ContextPriority::RealTime,
                     )
                     .context("Failed to create shared EGL context")?,
                 );

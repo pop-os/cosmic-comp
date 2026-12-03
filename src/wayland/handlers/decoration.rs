@@ -212,6 +212,28 @@ impl XdgDecorationHandler for State {
             }
         }
     }
+
+    fn decoration_destroyed(&mut self, toplevel: ToplevelSurface) {
+        let shell = self.common.shell.read();
+        if let Some(mapped) = shell.element_for_surface(toplevel.wl_surface())
+            && let Some((window, _)) = mapped
+                .windows()
+                .find(|(window, _)| window.wl_surface().as_deref() == Some(toplevel.wl_surface()))
+        {
+            PreferredDecorationMode::update(&window.0, None);
+        } else if let Some(pending) = shell
+            .pending_windows
+            .iter()
+            .find(|pending| pending.surface.0.toplevel().is_some_and(|t| t == &toplevel))
+        {
+            PreferredDecorationMode::update(&pending.surface.0, None);
+        }
+
+        toplevel.with_pending_state(|state| {
+            state.decoration_mode = None;
+        });
+        toplevel.send_configure();
+    }
 }
 
 impl KdeDecorationHandler for State {
