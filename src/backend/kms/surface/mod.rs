@@ -991,7 +991,8 @@ impl SurfaceThreadState {
             };
         }
 
-        let estimated_presentation = self.timings.next_presentation_time(&self.clock);
+        let estimated_presentation =
+            Duration::from(self.clock.now()) + self.timings.next_presentation_time(&self.clock);
         let render_start = self.timings.next_render_time(&self.clock);
 
         let timer = if render_start.is_zero() {
