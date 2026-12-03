@@ -33,7 +33,10 @@ use crate::{
 };
 use anyhow::Context;
 use calloop::RegistrationToken;
-use cosmic_comp_config::output::comp::{OutputConfig, OutputState};
+use cosmic_comp_config::{
+    DecorationPreference,
+    output::comp::{OutputConfig, OutputState},
+};
 use i18n_embed::{
     DesktopLanguageRequester,
     fluent::{FluentLanguageLoader, fluent_language_loader},
@@ -702,7 +705,10 @@ impl State {
         let seat_state = SeatState::<Self>::new();
         let viewporter_state = ViewporterState::new::<Self>(dh);
         let wl_drm_state = None;
-        let kde_decoration_state = KdeDecorationState::new::<Self>(dh, Mode::Client);
+        let kde_decoration_state = KdeDecorationState::new::<Self>(
+            dh,
+            Mode::from_preference(config.cosmic_conf.decoration_preference),
+        );
         let xdg_decoration_state = XdgDecorationState::new::<Self>(dh);
         let session_lock_manager_state =
             SessionLockManagerState::new::<Self, _>(dh, client_not_sandboxed);
@@ -958,6 +964,19 @@ impl State {
                 }
                 // drop _fd
             }
+        }
+    }
+}
+
+trait FromDecorationPreference {
+    fn from_preference(preference: DecorationPreference) -> Self;
+}
+
+impl FromDecorationPreference for Mode {
+    fn from_preference(preference: DecorationPreference) -> Self {
+        match preference {
+            DecorationPreference::ClientSide => Mode::Client,
+            DecorationPreference::ServerSide => Mode::Server,
         }
     }
 }

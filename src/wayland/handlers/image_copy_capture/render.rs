@@ -70,7 +70,9 @@ where
         .iter()
         .filter_map(|elem| match elem.underlying_storage(renderer) {
             Some(UnderlyingStorage::Wayland(buffer)) => Some(buffer.clone()),
-            Some(UnderlyingStorage::Memory(_)) | None => None,
+            Some(UnderlyingStorage::Memory(_)) | Some(UnderlyingStorage::SolidColor(_)) | None => {
+                None
+            }
         })
         .collect()
 }
