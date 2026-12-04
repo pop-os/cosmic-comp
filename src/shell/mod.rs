@@ -1388,7 +1388,17 @@ impl Workspaces {
     }
 
     pub fn active_num(&self, output: &Output) -> (Option<usize>, usize) {
-        let set = self.sets.get(output).or(self.backup_set.as_ref()).unwrap();
+        // An output's render thread can still be finishing a frame after the output was
+        // removed from the workspace sets, e.g. when several outputs are disabled in quick
+        // succession. Callers use the index as a namespace or to look a workspace up through
+        // accessors returning an Option, so workspace 0 is harmless for an output that is gone.
+        let Some(set) = self.sets.get(output).or(self.backup_set.as_ref()) else {
+            tracing::warn!(
+                output = output.name(),
+                "active_num on an output without a workspace set"
+            );
+            return (None, 0);
+        };
         (set.previously_active.map(|(idx, _)| idx), set.active)
     }
 
