@@ -5291,6 +5291,13 @@ impl Shell {
     ) -> OutputPresentationFeedback {
         let mut output_presentation_feedback = OutputPresentationFeedback::new(output);
 
+        // KMS surface threads aren't joined when their output is removed (the join in
+        // `backend::kms::surface::Surface`'s `Drop` deadlocks), so this can still run
+        // for an output that is gone.
+        if !self.outputs().any(|o| o == output) {
+            return output_presentation_feedback;
+        }
+
         if let Some(active) = self.active_space(output) {
             for fs in active.get_fullscreen_surfaces() {
                 fs.surface.take_presentation_feedback(
