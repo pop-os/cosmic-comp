@@ -53,7 +53,8 @@ impl State {
     ) {
         // TODO: Detect if started from login manager or tty, and only allow
         // `Terminate` if it will return to login manager.
-        if self.common.shell.read().session_lock.is_some()
+        if (self.common.shell.read().session_lock.is_some()
+            || self.common.shell.read().outputs().next().is_none())
             && !matches!(
                 action,
                 Action::Shortcut(shortcuts::Action::Terminate)
