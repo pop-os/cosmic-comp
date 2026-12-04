@@ -3353,6 +3353,14 @@ impl Shell {
                 .workspaces
                 .get(to_idx, to_output)
                 .is_some_and(|w| w.is_empty())
+            // With shared rows, the row stays if another output still uses it
+            && (self.workspaces.mode == WorkspaceMode::OutputBound
+                || self
+                    .workspaces
+                    .sets
+                    .values()
+                    .filter(|set| set.output != from_output)
+                    .all(|set| set.workspaces[from_idx].is_empty()))
         {
             return Err(InvalidWorkspaceIndex);
         }
