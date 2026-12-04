@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::backend::virtual_output::{self, VirtualOutputs, is_virtual_output};
 use crate::{
     backend::render,
     config::ScreenFilter,
@@ -58,6 +59,7 @@ pub struct X11State {
     pub renderer: GlowRenderer,
     surfaces: Vec<Surface>,
     handle: X11Handle,
+    pub virtual_outputs: VirtualOutputs,
 }
 
 impl X11State {
@@ -158,6 +160,10 @@ impl X11State {
     }
 
     pub fn schedule_render(&mut self, output: &Output) {
+        if is_virtual_output(output) {
+            virtual_output::schedule_render(output);
+            return;
+        }
         if let Some(surface) = self.surfaces.iter_mut().find(|s| s.output == *output) {
             surface.dirty = true;
             if !surface.pending {
@@ -167,7 +173,11 @@ impl X11State {
     }
 
     pub fn all_outputs(&self) -> Vec<Output> {
-        self.surfaces.iter().map(|s| s.output.clone()).collect()
+        self.surfaces
+            .iter()
+            .map(|s| s.output.clone())
+            .chain(self.virtual_outputs.outputs().cloned())
+            .collect()
     }
 
     pub fn apply_config_for_outputs(&mut self, test_only: bool) -> Result<(), anyhow::Error> {
@@ -197,6 +207,7 @@ impl X11State {
         for surface in &mut self.surfaces {
             surface.screen_filter_state.filter = screen_filter.clone();
         }
+        virtual_output::update_screen_filter(&self.virtual_outputs, screen_filter);
         Ok(())
     }
 }
@@ -359,6 +370,7 @@ pub fn init_backend(
         _egl: egl,
         renderer,
         surfaces: Vec::new(),
+        virtual_outputs: Default::default(),
     });
 
     let output = state

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::backend::virtual_output::{self, VirtualOutputs};
 use crate::{
     backend::render,
     config::ScreenFilter,
@@ -44,6 +45,7 @@ pub struct WinitState {
     output: Output,
     damage_tracker: OutputDamageTracker,
     screen_filter_state: ScreenFilterStorage,
+    pub virtual_outputs: VirtualOutputs,
 }
 
 impl WinitState {
@@ -104,7 +106,9 @@ impl WinitState {
     }
 
     pub fn all_outputs(&self) -> Vec<Output> {
-        vec![self.output.clone()]
+        std::iter::once(self.output.clone())
+            .chain(self.virtual_outputs.outputs().cloned())
+            .collect()
     }
 
     pub fn apply_config_for_outputs(&mut self, test_only: bool) -> Result<(), anyhow::Error> {
@@ -129,6 +133,7 @@ impl WinitState {
 
     pub fn update_screen_filter(&mut self, screen_filter: &ScreenFilter) -> Result<()> {
         self.screen_filter_state.filter = screen_filter.clone();
+        virtual_output::update_screen_filter(&self.virtual_outputs, screen_filter);
         Ok(())
     }
 }
@@ -220,6 +225,7 @@ pub fn init_backend(
         output: output.clone(),
         damage_tracker: OutputDamageTracker::from_output(&output),
         screen_filter_state: ScreenFilterStorage::default(),
+        virtual_outputs: Default::default(),
     });
 
     state

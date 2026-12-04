@@ -10,6 +10,7 @@ use smithay::reexports::{calloop::EventLoop, wayland_server::DisplayHandle};
 use tracing::{info, warn};
 
 pub mod render;
+pub mod virtual_output;
 
 pub mod kms;
 pub mod winit;

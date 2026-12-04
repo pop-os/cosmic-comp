@@ -26,6 +26,7 @@ use crate::{
             session_lock_layer::SessionLockLayerState,
             toplevel_info::ToplevelInfoState,
             toplevel_management::{ManagementCapabilities, ToplevelManagementState},
+            transient_output::TransientOutputManagerState,
             workspace::{WorkspaceState, WorkspaceUpdateGuard},
         },
     },
@@ -289,6 +290,7 @@ pub struct Common {
     pub output_state: OutputManagerState,
     pub output_configuration_state: OutputConfigurationState<State>,
     pub output_power_state: OutputPowerState,
+    pub transient_output_state: TransientOutputManagerState,
     pub presentation_state: PresentationState,
     pub primary_selection_state: PrimarySelectionState,
     pub ext_data_control_state: ExtDataControlState,
@@ -393,6 +395,10 @@ impl BackendData {
     }
 
     pub fn schedule_render(&mut self, output: &Output) {
+        if crate::backend::virtual_output::is_virtual_output(output) {
+            crate::backend::virtual_output::schedule_render(output);
+            return;
+        }
         match self {
             BackendData::Winit(_) => {} // We cannot do this on the winit backend.
             // Winit has a very strict render-loop and skipping frames breaks atleast the wayland winit-backend.
@@ -429,6 +435,18 @@ impl BackendData {
     /// `kms_node_cb` callback use used to determine nodes to render with when using kms backend.
     /// If this returns `None`, it will attempt to use llvmpipe, then panic if no renderer is
     /// found.
+    /// The virtual outputs of the running backend.
+    pub fn virtual_outputs_mut(
+        &mut self,
+    ) -> Option<&mut crate::backend::virtual_output::VirtualOutputs> {
+        match self {
+            BackendData::Kms(state) => Some(&mut state.virtual_outputs),
+            BackendData::Winit(state) => Some(&mut state.virtual_outputs),
+            BackendData::X11(state) => Some(&mut state.virtual_outputs),
+            BackendData::Unset => None,
+        }
+    }
+
     pub fn offscreen_renderer<N: Into<KmsNodes>, F: FnOnce(&mut KmsState) -> Option<N>>(
         &mut self,
         kms_node_cb: F,
@@ -612,6 +630,10 @@ impl LockedBackend<'_> {
         std::mem::drop(shell_ref);
 
         for output in active_outputs {
+            if crate::backend::virtual_output::is_virtual_output(&output) {
+                crate::backend::virtual_output::schedule_render(&output);
+                continue;
+            }
             match self {
                 LockedBackend::Winit(_) => {} // We cannot do this on the winit backend.
                 // Winit has a very strict render-loop and skipping frames breaks atleast the wayland winit-backend.
@@ -687,6 +709,9 @@ impl State {
         let output_configuration_state =
             OutputConfigurationState::new(dh, handle.clone(), client_not_sandboxed);
         let output_power_state = OutputPowerState::new::<Self, _>(dh, client_not_sandboxed);
+        // Creating outputs is as privileged as configuring them: same filter.
+        let transient_output_state =
+            TransientOutputManagerState::new::<Self, _>(dh, client_not_sandboxed);
         let overlap_notify_state =
             OverlapNotifyState::new::<Self, _>(dh, client_has_no_security_context);
         let presentation_state = PresentationState::new::<Self>(dh, clock.id() as u32);
@@ -825,6 +850,7 @@ impl State {
                 output_state,
                 output_configuration_state,
                 output_power_state,
+                transient_output_state,
                 overlap_notify_state,
                 presentation_state,
                 primary_selection_state,

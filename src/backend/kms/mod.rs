@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::backend::virtual_output::{self, VirtualOutputs, is_virtual_output};
 use crate::{
     config::{CompOutputConfig, ScreenFilter},
     shell::Shell,
@@ -83,6 +84,8 @@ pub struct KmsState {
 
     pub syncobj_state: Option<DrmSyncobjState>,
     pub dmabuf_global: Option<DmabufGlobal>,
+
+    pub virtual_outputs: VirtualOutputs,
 }
 
 pub struct KmsGuard<'a> {
@@ -90,6 +93,7 @@ pub struct KmsGuard<'a> {
     pub primary_node: Arc<RwLock<Option<DrmNode>>>,
     api: &'a mut GpuManager<GbmGlowBackend<DrmDeviceFd>>,
     session: &'a LibSeatSession,
+    virtual_outputs: &'a VirtualOutputs,
 }
 
 pub fn init_backend(
@@ -141,6 +145,7 @@ pub fn init_backend(
 
         syncobj_state: None,
         dmabuf_global: None,
+        virtual_outputs: Default::default(),
     });
 
     // manually add already present gpus
@@ -783,6 +788,10 @@ impl KmsState {
     }
 
     pub fn schedule_render(&mut self, output: &Output) {
+        if is_virtual_output(output) {
+            virtual_output::schedule_render(output);
+            return;
+        }
         for surface in self
             .drm_devices
             .values()
@@ -802,6 +811,7 @@ impl KmsState {
     }
 
     pub fn update_screen_filter(&mut self, screen_filter: &ScreenFilter) -> Result<()> {
+        virtual_output::update_screen_filter(&self.virtual_outputs, screen_filter);
         for device in self.drm_devices.values_mut() {
             for surface in device.inner.surfaces.values_mut() {
                 surface.set_screen_filter(screen_filter.clone());
@@ -881,12 +891,17 @@ impl KmsState {
             primary_node: self.primary_node.clone(),
             api: &mut self.api,
             session: &self.session,
+            virtual_outputs: &self.virtual_outputs,
         }
     }
 }
 
 impl KmsGuard<'_> {
     pub fn schedule_render(&mut self, output: &Output) {
+        if is_virtual_output(output) {
+            virtual_output::schedule_render(output);
+            return;
+        }
         for surface in self
             .drm_devices
             .values()
@@ -950,6 +965,7 @@ impl KmsGuard<'_> {
                     })
                     .map(|(_, output)| output.clone())
             })
+            .chain(self.virtual_outputs.outputs().cloned())
             .collect()
     }
 

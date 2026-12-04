@@ -73,6 +73,19 @@ pub struct OutputInfo {
     pub connector: String,
     pub make: String,
     pub model: String,
+    /// Set for an output a client created through ext-transient-output. Such an output
+    /// has no EDID and its connector name is allocated at runtime, so it is identified by
+    /// the client's app id and sink tag instead (connector, make and model are empty).
+    /// A client that re-creates an output with the same pair gets its configuration back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transient: Option<TransientOutputKey>,
+}
+
+/// The identity of a transient output across sessions: who created it and for which sink.
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TransientOutputKey {
+    pub app_id: String,
+    pub sink_tag: String,
 }
 
 pub fn load_outputs(path: Option<impl AsRef<Path>>) -> OutputsConfig {
