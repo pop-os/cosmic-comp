@@ -35,11 +35,6 @@ struct DBusStateInner {
     a11y_keyboard_monitor: RefCell<Option<a11y_keyboard_monitor::A11yKeyboardMonitorState>>,
     ei_state: RefCell<Option<ei::EiState>>,
     ei_sender: Arc<Mutex<Option<calloop::channel::Sender<crate::libei::EiRequest>>>>,
-    /// The DBus proxy to system76-scheduler.
-    ///
-    /// This is an [`Option`] because system76-scheduler may or may not be running.
-    ///
-    /// Currently, connection is only attempted once.
     system76_scheduler: Option<Sys76Scheduler>,
 }
 
