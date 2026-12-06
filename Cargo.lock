@@ -836,8 +836,8 @@ dependencies = [
 
 [[package]]
 name = "cosmic-settings-config"
-version = "1.11.0"
-source = "git+https://github.com/pop-os/cosmic-settings-daemon#2df041e6e90757782a7884729ae3723e86cee122"
+version = "1.12.0"
+source = "git+https://github.com/pop-os/cosmic-settings-daemon?rev=refs%2Fpull%2F137%2Fhead#d6e9ac57df4566acae1bd4648991a982a0c620e9"
 dependencies = [
  "cosmic-config",
  "ron",
@@ -849,8 +849,8 @@ dependencies = [
 
 [[package]]
 name = "cosmic-settings-daemon-config"
-version = "1.11.0"
-source = "git+https://github.com/pop-os/cosmic-settings-daemon#2df041e6e90757782a7884729ae3723e86cee122"
+version = "1.12.0"
+source = "git+https://github.com/pop-os/cosmic-settings-daemon?rev=refs%2Fpull%2F137%2Fhead#d6e9ac57df4566acae1bd4648991a982a0c620e9"
 dependencies = [
  "cosmic-config",
  "cosmic-theme",
