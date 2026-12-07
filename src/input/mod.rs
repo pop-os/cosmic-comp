@@ -449,17 +449,14 @@ impl State {
                     }
 
                     std::mem::drop(shell);
-                    ptr.relative_motion(
-                        self,
-                        under.clone(),
-                        &RelativeMotionEvent {
-                            delta: event.delta(),
-                            delta_unaccel: event.delta_unaccel(),
-                            time: event.time(),
-                        },
-                    );
+                    let rel_event = RelativeMotionEvent {
+                        delta: event.delta(),
+                        delta_unaccel: event.delta_unaccel(),
+                        time: event.time(),
+                    };
 
                     if pointer_locked {
+                        ptr.relative_motion(self, under, &rel_event);
                         ptr.frame(self);
                         return;
                     }
@@ -503,6 +500,7 @@ impl State {
                             .is_some_and(|marker| marker.get())
                             && output != current_output
                         {
+                            ptr.relative_motion(self, under, &rel_event);
                             ptr.frame(self);
                             return;
                         }
@@ -684,11 +682,14 @@ impl State {
 
                     drop(shell);
                     if pointer_confined && new_under.is_none() {
+                        ptr.relative_motion(self, under, &rel_event);
                         ptr.frame(self);
                         return;
                     }
 
                     let serial = SERIAL_COUNTER.next_serial();
+                    // Send wl_pointer.motion before relative_motion so Xwayland leaves
+                    // the master pointer in relative valuator mode at the end of the frame.
                     ptr.motion(
                         self,
                         new_under.clone(),
@@ -698,6 +699,7 @@ impl State {
                             time: event.time(),
                         },
                     );
+                    ptr.relative_motion(self, new_under.clone(), &rel_event);
                     ptr.frame(self);
 
                     // If pointer is now in a constraint region and window is in focused, activate it
@@ -1135,7 +1137,10 @@ impl State {
                             }
 
                             if event.source() == AxisSource::Wheel {
-                                percentage *= 5.;
+                                let increment =
+                                    self.common.config.cosmic_conf.accessibility_zoom.increment
+                                        as f64;
+                                percentage *= increment;
                             }
 
                             let change = -(percentage / 100.);
@@ -2267,6 +2272,7 @@ impl State {
         conn: &smithay::reexports::reis::eis::Connection,
         keysym: u32,
         key_state: KeyState,
+        time: InputTime,
     ) {
         use smithay::wayland::input_method::InputMethodSeat;
         use smithay::wayland::text_input::TextInputSeat;
@@ -2343,7 +2349,7 @@ impl State {
         // Otherwise inject the keysym as a keycode tap via a temporary keymap delivered to just
         // the focused client (reaches non-text-input apps: terminals, games, ...). This never
         // touches the seat's own keyboard state.
-        keyboard.inject_text_keysyms(self, &[keysym]);
+        keyboard.inject_text_keysyms(self, &[keysym], time);
     }
 
     /// Determine is key event should be intercepted as a key binding, or forwarded to surface
