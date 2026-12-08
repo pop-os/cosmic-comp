@@ -8,7 +8,6 @@ use crate::{
     config::{CompTransformDef, EdidProduct, ScreenFilter},
     shell::Shell,
     utils::{env::dev_list_var, prelude::*},
-    wayland::handlers::image_copy_capture::PendingImageCopyData,
 };
 
 use anyhow::{Context, Result};
@@ -59,7 +58,7 @@ use std::{
     mem::ManuallyDrop,
     os::fd::OwnedFd,
     path::Path,
-    sync::{Arc, RwLock, atomic::AtomicBool, mpsc::Receiver},
+    sync::{Arc, RwLock, atomic::AtomicBool},
     time::Duration,
 };
 
@@ -76,22 +75,14 @@ pub type LockedGbmDrmOutputManager<'a> = LockedDrmOutputManager<
     'a,
     GbmAllocator<DrmDeviceFd>,
     GbmFramebufferExporter<DrmDeviceFd>,
-    Option<(
-        OutputPresentationFeedback,
-        Receiver<PendingImageCopyData>,
-        Duration,
-    )>,
+    Option<(OutputPresentationFeedback, Duration)>,
     DrmDeviceFd,
 >;
 
 pub type GbmDrmOutputManager = DrmOutputManager<
     GbmAllocator<DrmDeviceFd>,
     GbmFramebufferExporter<DrmDeviceFd>,
-    Option<(
-        OutputPresentationFeedback,
-        Receiver<PendingImageCopyData>,
-        Duration,
-    )>,
+    Option<(OutputPresentationFeedback, Duration)>,
     DrmDeviceFd,
 >;
 
