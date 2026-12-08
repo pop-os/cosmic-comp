@@ -284,6 +284,11 @@ impl MoveGrabState {
     pub fn window(&self) -> CosmicSurface {
         self.window.active_window()
     }
+
+    /// The layer the window was picked up from.
+    pub fn previous_layer(&self) -> ManagedLayer {
+        self.previous
+    }
 }
 
 struct NotSend<T>(pub T);

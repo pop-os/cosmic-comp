@@ -786,6 +786,69 @@ impl Workspace {
             .find(|e| e.windows().any(|(w, _)| &w == surface))
     }
 
+    /// Whether the tiling layer is stacked above the floating layer for `seat`.
+    ///
+    /// Stacking follows focus: the layer of the most recently focused window is on top.
+    /// A window being moved counts for the layer it was picked up from.
+    fn tiling_above_floating(&self, seat: &Seat<State>) -> bool {
+        // Never block here: without the grab state the dragged window is just ignored.
+        let moving = seat
+            .user_data()
+            .get::<SeatMoveGrabState>()
+            .and_then(|state| {
+                let state = state.try_lock().ok()?;
+                state
+                    .as_ref()
+                    .map(|grab| (grab.element(), grab.previous_layer()))
+            });
+        let moved_from = |mapped: &CosmicMapped, layer: ManagedLayer| {
+            moving
+                .as_ref()
+                .is_some_and(|(element, previous)| element == mapped && *previous == layer)
+        };
+
+        self.focus_stack
+            .get(seat)
+            .iter()
+            .find_map(|target| {
+                let FocusTarget::Window(mapped) = target else {
+                    return None;
+                };
+                if self.tiling_layer.mapped().any(|(m, _)| m == mapped)
+                    || moved_from(mapped, ManagedLayer::Tiling)
+                {
+                    let window = mapped.active_window();
+                    Some(
+                        !self
+                            .floating_layer
+                            .mapped()
+                            .any(|m| window.is_parent_of(&m.active_window())),
+                    )
+                } else if self.floating_layer.mapped().any(|m| m == mapped)
+                    || moved_from(mapped, ManagedLayer::Floating)
+                {
+                    Some(false)
+                } else {
+                    // sticky and fullscreen windows raise neither layer
+                    None
+                }
+            })
+            .unwrap_or(false)
+    }
+
+    fn layer_under<T>(
+        &self,
+        seat: &Seat<State>,
+        floating: impl FnOnce() -> Option<T>,
+        tiling: impl FnOnce() -> Option<T>,
+    ) -> Option<T> {
+        if self.tiling_above_floating(seat) {
+            tiling().or_else(floating)
+        } else {
+            floating().or_else(tiling)
+        }
+    }
+
     pub fn popup_element_under(
         &self,
         location: Point<f64, Global>,
@@ -821,18 +884,20 @@ impl Workspace {
             return fullscreen_element_under(fullscreen, geometry);
         }
 
-        self.floating_layer
-            .popup_element_under(location, seat)
-            .or_else(|| self.tiling_layer.popup_element_under(location, seat))
-            .or_else(|| {
-                if last_focused.is_none_or(|t| !matches!(t, FocusTarget::Fullscreen(_)))
-                    && let Some(fullscreen) = self.get_fullscreen(seat)
-                {
-                    let geometry = self.fullscreen_geometry_for(fullscreen);
-                    return fullscreen_element_under(fullscreen, geometry);
-                }
-                None
-            })
+        self.layer_under(
+            seat,
+            || self.floating_layer.popup_element_under(location, seat),
+            || self.tiling_layer.popup_element_under(location, seat),
+        )
+        .or_else(|| {
+            if last_focused.is_none_or(|t| !matches!(t, FocusTarget::Fullscreen(_)))
+                && let Some(fullscreen) = self.get_fullscreen(seat)
+            {
+                let geometry = self.fullscreen_geometry_for(fullscreen);
+                return fullscreen_element_under(fullscreen, geometry);
+            }
+            None
+        })
     }
 
     pub fn toplevel_element_under(
@@ -870,18 +935,20 @@ impl Workspace {
             return fullscreen_element_under(fullscreen, geometry);
         }
 
-        self.floating_layer
-            .toplevel_element_under(location, seat)
-            .or_else(|| self.tiling_layer.toplevel_element_under(location, seat))
-            .or_else(|| {
-                if last_focused.is_none_or(|t| !matches!(t, FocusTarget::Fullscreen(_)))
-                    && let Some(fullscreen) = self.get_fullscreen(seat)
-                {
-                    let geometry = self.fullscreen_geometry_for(fullscreen);
-                    return fullscreen_element_under(fullscreen, geometry);
-                }
-                None
-            })
+        self.layer_under(
+            seat,
+            || self.floating_layer.toplevel_element_under(location, seat),
+            || self.tiling_layer.toplevel_element_under(location, seat),
+        )
+        .or_else(|| {
+            if last_focused.is_none_or(|t| !matches!(t, FocusTarget::Fullscreen(_)))
+                && let Some(fullscreen) = self.get_fullscreen(seat)
+            {
+                let geometry = self.fullscreen_geometry_for(fullscreen);
+                return fullscreen_element_under(fullscreen, geometry);
+            }
+            None
+        })
     }
 
     pub fn popup_surface_under(
@@ -925,10 +992,15 @@ impl Workspace {
             .iter()
             .find(|f| last_focused.is_some_and(|t| t == &f.surface))
             .and_then(check_fullscreen)
-            .or_else(|| self.floating_layer.popup_surface_under(location, seat))
             .or_else(|| {
-                self.tiling_layer
-                    .popup_surface_under(location, overview, seat)
+                self.layer_under(
+                    seat,
+                    || self.floating_layer.popup_surface_under(location, seat),
+                    || {
+                        self.tiling_layer
+                            .popup_surface_under(location, overview, seat)
+                    },
+                )
             })
             .or_else(|| self.get_fullscreen(seat).and_then(check_fullscreen))
             .map(|(m, p)| (m, p.to_global(&self.output)))
@@ -969,10 +1041,15 @@ impl Workspace {
             .iter()
             .find(|f| last_focused.is_some_and(|t| t == &f.surface))
             .and_then(check_fullscreen)
-            .or_else(|| self.floating_layer.toplevel_surface_under(location, seat))
             .or_else(|| {
-                self.tiling_layer
-                    .toplevel_surface_under(location, overview, seat)
+                self.layer_under(
+                    seat,
+                    || self.floating_layer.toplevel_surface_under(location, seat),
+                    || {
+                        self.tiling_layer
+                            .toplevel_surface_under(location, overview, seat)
+                    },
+                )
             })
             .or_else(|| self.get_fullscreen(seat).and_then(check_fullscreen))
             .map(|(m, p)| (m, p.to_global(&self.output)))
@@ -1524,6 +1601,20 @@ impl Workspace {
             .chain(self.tiling_layer.mapped().map(|(w, _)| w))
     }
 
+    /// The mapped windows front to back, with the layers in their stacking order for `seat`.
+    pub fn mapped_stacked(&self, seat: &Seat<State>) -> impl Iterator<Item = &CosmicMapped> {
+        let tiling_on_top = self.tiling_above_floating(seat);
+        let tiling = move |on_top: bool| {
+            self.tiling_layer
+                .mapped()
+                .map(|(w, _)| w)
+                .filter(move |_| on_top == tiling_on_top)
+        };
+        tiling(true)
+            .chain(self.floating_layer.mapped())
+            .chain(tiling(false))
+    }
+
     pub fn len(&self) -> usize {
         self.floating_layer.mapped().count()
             + self.tiling_layer.mapped().count()
@@ -1752,7 +1843,7 @@ impl Workspace {
                 .all(|f| !f.alive() || f.ended_at.is_some())
         {
             // floating surfaces
-            let alpha = match &overview.0 {
+            let floating_alpha = match &overview.0 {
                 OverviewMode::Started(_, started) => {
                     (1.0 - (Instant::now().duration_since(*started).as_millis()
                         / ANIMATION_DURATION.as_millis()) as f32)
@@ -1770,26 +1861,34 @@ impl Workspace {
                 OverviewMode::None => 1.0,
             };
 
-            self.floating_layer.render(
-                renderer,
-                render_focus
-                    .then(|| {
-                        focused.as_ref().and_then(|target| {
-                            if let FocusTarget::Window(mapped) = target {
-                                Some(mapped)
-                            } else {
-                                None
-                            }
-                        })
-                    })
-                    .flatten(),
-                resize_indicator.clone(),
-                indicator_thickness,
-                alpha,
-                theme,
-                scanout_node,
-                &mut |elem| push(elem.into()),
-            );
+            let floating_resize_indicator = resize_indicator.clone();
+            let render_floating =
+                |renderer: &mut R, push: &mut dyn FnMut(WorkspaceRenderElement<R>)| {
+                    self.floating_layer.render(
+                        renderer,
+                        render_focus
+                            .then(|| {
+                                focused.as_ref().and_then(|target| {
+                                    if let FocusTarget::Window(mapped) = target {
+                                        Some(mapped)
+                                    } else {
+                                        None
+                                    }
+                                })
+                            })
+                            .flatten(),
+                        floating_resize_indicator.clone(),
+                        indicator_thickness,
+                        floating_alpha,
+                        theme,
+                        scanout_node,
+                        &mut |elem| push(elem.into()),
+                    );
+                };
+            let tiling_above_floating = self.tiling_above_floating(last_active_seat);
+            if !tiling_above_floating {
+                render_floating(renderer, &mut *push);
+            }
 
             let alpha = match &overview.0 {
                 OverviewMode::Started(_, start) => Some(
@@ -1827,6 +1926,10 @@ impl Workspace {
                 scanout_node,
                 &mut |elem| push(elem.into()),
             );
+
+            if tiling_above_floating {
+                render_floating(renderer, &mut *push);
+            }
 
             if let Some(alpha) = alpha {
                 push(
@@ -1961,8 +2064,17 @@ impl Workspace {
                 OverviewMode::None => 1.0,
             };
 
-            self.floating_layer
-                .render_popups(renderer, alpha, scanout_node, &mut |elem| push(elem.into()));
+            let render_floating =
+                |renderer: &mut R, push: &mut dyn FnMut(WorkspaceRenderElement<R>)| {
+                    self.floating_layer
+                        .render_popups(renderer, alpha, scanout_node, &mut |elem| {
+                            push(elem.into())
+                        });
+                };
+            let tiling_above_floating = self.tiling_above_floating(last_active_seat);
+            if !tiling_above_floating {
+                render_floating(renderer, &mut *push);
+            }
 
             //tiling surfaces
             self.tiling_layer.render_popups(
@@ -1974,6 +2086,10 @@ impl Workspace {
                 scanout_node,
                 &mut |elem| push(elem.into()),
             );
+
+            if tiling_above_floating {
+                render_floating(renderer, &mut *push);
+            }
         }
     }
 }
