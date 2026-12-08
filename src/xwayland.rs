@@ -592,7 +592,7 @@ impl Common {
                                         .map(|f| f.surface.clone())
                                         .collect::<Vec<_>>()
                                         .into_iter()
-                                        .chain(workspace.mapped().flat_map(|mapped| {
+                                        .chain(workspace.mapped_stacked(seat).flat_map(|mapped| {
                                             let active = mapped.active_window();
                                             std::iter::once(active.clone()).chain(
                                                 mapped
