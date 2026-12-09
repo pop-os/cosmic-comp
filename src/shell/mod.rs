@@ -317,7 +317,7 @@ pub struct Shell {
     appearance_conf: AppearanceConfig,
     tiling_exceptions: TilingExceptions,
     pending_focus_overrides: Vec<PendingFocusOverride>,
-    workspaces_overview: Option<workspaces_view::WorkspacesViewState>,
+    pub workspaces_overview: Option<workspaces_view::WorkspacesViewState>,
 
     #[cfg(feature = "debug")]
     pub debug_active: bool,

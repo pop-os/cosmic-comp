@@ -364,7 +364,6 @@ impl WorkspacesViewState {
     pub fn focus_under(
         &self,
         relative_pos: Point<f64, Logical>,
-        surface_type: WindowSurfaceType,
     ) -> Option<(PointerFocusTarget, Point<f64, Logical>)> {
         None
     }

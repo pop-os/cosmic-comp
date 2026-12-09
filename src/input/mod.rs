@@ -3095,7 +3095,14 @@ impl State {
                         }
                     }
                     Stage::WorkspacesOverview(_) => {
-                        // TODO
+                        // XXX TODO to output relative?
+                        let pos = global_pos.as_logical();
+                        if let Some(workspaces_overview) = &shell.workspaces_overview {
+                            if let Some((under, offset)) = workspaces_overview.focus_under(pos) {
+                                // XXX global?
+                                return ControlFlow::Break(Ok(Some((under, offset.as_global()))));
+                            }
+                        }
                     }
                 }
 
