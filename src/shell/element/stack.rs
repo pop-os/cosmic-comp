@@ -240,10 +240,10 @@ impl CosmicStack {
                 p.previous_index = last_mod_serial.map(|s| (s, p.active));
             }
 
-            if let Some(geo) = &mut p.geometry {
-                geo.loc.y += TAB_HEIGHT;
-                geo.size.h -= TAB_HEIGHT;
-                window.set_geometry(*geo, TAB_HEIGHT as u32);
+            if let Some(mut window_geo) = p.geometry {
+                window_geo.loc.y += TAB_HEIGHT;
+                window_geo.size.h -= TAB_HEIGHT;
+                window.set_geometry(window_geo, TAB_HEIGHT as u32);
             }
             window.send_configure();
             if let Some(idx) = idx {
