@@ -70,6 +70,7 @@ pub enum PointerFocusTarget {
     WindowUI(CosmicWindow),
     ResizeFork(ResizeForkTarget),
     ZoomUI(ZoomFocusTarget),
+    WorkspacesOverview,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -159,6 +160,8 @@ impl PointerFocusTarget {
             PointerFocusTarget::WindowUI(u) => u,
             PointerFocusTarget::ResizeFork(f) => f,
             PointerFocusTarget::ZoomUI(e) => e,
+            // TODO
+            PointerFocusTarget::WorkspacesOverview => todo!(),
         }
     }
 
@@ -170,6 +173,8 @@ impl PointerFocusTarget {
             PointerFocusTarget::WindowUI(u) => u,
             PointerFocusTarget::ResizeFork(f) => f,
             PointerFocusTarget::ZoomUI(e) => e,
+            // TODO
+            PointerFocusTarget::WorkspacesOverview => todo!(),
         }
     }
 
@@ -181,6 +186,8 @@ impl PointerFocusTarget {
             PointerFocusTarget::WindowUI(u) => u,
             PointerFocusTarget::ResizeFork(f) => f,
             PointerFocusTarget::ZoomUI(e) => e,
+            // TODO
+            PointerFocusTarget::WorkspacesOverview => todo!(),
         }
     }
 
@@ -409,6 +416,8 @@ impl IsAlive for PointerFocusTarget {
             PointerFocusTarget::WindowUI(e) => e.alive(),
             PointerFocusTarget::ResizeFork(f) => f.alive(),
             PointerFocusTarget::ZoomUI(_) => true,
+            // TODO
+            PointerFocusTarget::WorkspacesOverview => todo!(),
         }
     }
 }
@@ -887,7 +896,8 @@ impl WaylandFocus for PointerFocusTarget {
             PointerFocusTarget::ResizeFork(_)
             | PointerFocusTarget::StackUI(_)
             | PointerFocusTarget::WindowUI(_)
-            | PointerFocusTarget::ZoomUI(_) => {
+            | PointerFocusTarget::ZoomUI(_)
+            | PointerFocusTarget::WorkspacesOverview => {
                 return None;
             }
         })
@@ -905,7 +915,9 @@ impl WaylandFocus for PointerFocusTarget {
             PointerFocusTarget::WindowUI(window) => window
                 .wl_surface()
                 .is_some_and(|s| s.id().same_client_as(object_id)),
-            PointerFocusTarget::ResizeFork(_) | PointerFocusTarget::ZoomUI(_) => false,
+            PointerFocusTarget::ResizeFork(_)
+            | PointerFocusTarget::ZoomUI(_)
+            | PointerFocusTarget::WorkspacesOverview => false,
         }
     }
 }
