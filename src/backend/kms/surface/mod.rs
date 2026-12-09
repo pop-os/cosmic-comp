@@ -243,6 +243,7 @@ pub enum ThreadCommand {
 
 #[derive(Debug)]
 pub enum SurfaceCommand {
+    SignalFIFO,
     SendFrames(usize),
     RenderStates(RenderElementStates),
 }
@@ -297,6 +298,9 @@ impl Surface {
         let output_clone = output.clone();
         let thread_token = evlh
             .insert_source(rx2, move |command, _, state| match command {
+                Event::Msg(SurfaceCommand::SignalFIFO) => {
+                    output_clone.signal_fifo(state);
+                }
                 Event::Msg(SurfaceCommand::SendFrames(sequence)) => {
                     if output_clone.mirroring().is_some() {
                         return;
@@ -1438,9 +1442,7 @@ impl SurfaceThreadState {
                             // If postprocessing, use states from first render
                             let states = pre_postprocess_data.states.unwrap_or(frame_result.states);
                             self.send_dmabuf_feedback(states);
-
-                            let shell = self.shell.read();
-                            shell.signal_fifos(&self.output);
+                            self.send_signal_fifo_callbacks();
                         }
 
                         if x.is_ok() {
@@ -1526,6 +1528,12 @@ impl SurfaceThreadState {
     fn update_screen_filter(&mut self, filter_config: ScreenFilter) {
         self.screen_filter = filter_config;
         self.postprocess_textures.clear();
+    }
+
+    fn send_signal_fifo_callbacks(&mut self) {
+        if self.mirroring.is_none() {
+            let _ = self.thread_sender.send(SurfaceCommand::SignalFIFO);
+        }
     }
 
     fn send_frame_callbacks(&mut self) {

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::{shell::grabs::SeatMoveGrabState, state::ClientState, utils::prelude::*};
-use calloop::Interest;
+use calloop::{
+    Interest,
+    timer::{TimeoutAction, Timer},
+};
 use smithay::{
     backend::{
         input::InputTime,
@@ -21,6 +24,7 @@ use smithay::{
         },
         dmabuf::get_dmabuf,
         drm_syncobj::DrmSyncobjCachedState,
+        fifo::FifoBarrierCachedState,
         seat::WaylandFocus,
         shell::{
             wlr_layer::LayerSurfaceAttributes,
@@ -257,6 +261,40 @@ impl CompositorHandler for State {
                 }
                 data.last_commit = Some(now);
             });
+
+            let fifo_barrier = with_states(surface, |states| {
+                states
+                    .cached_state
+                    .get::<FifoBarrierCachedState>()
+                    .current()
+                    .barrier
+                    .take()
+            });
+
+            if let Some(barrier) = fifo_barrier
+                && let Some(client) = surface.client()
+            {
+                if let Some(output) = state
+                    .common
+                    .shell
+                    .read()
+                    .visible_output_for_surface(surface)
+                {
+                    output.fifo_barrier(barrier, client);
+                } else {
+                    let _ = state.common.event_loop_handle.insert_source(
+                        Timer::immediate(),
+                        move |_, _, state| {
+                            barrier.signal();
+                            let dh = state.common.display_handle.clone();
+                            state
+                                .client_compositor_state(&client)
+                                .blocker_cleared(state, &dh);
+                            TimeoutAction::Drop
+                        },
+                    );
+                }
+            }
         });
     }
 
