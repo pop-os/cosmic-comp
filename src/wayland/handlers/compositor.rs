@@ -180,22 +180,24 @@ impl CompositorHandler for State {
 
     fn new_surface(&mut self, surface: &WlSurface) {
         add_pre_commit_hook::<Self, _>(surface, move |state, _dh, surface| {
-            let timestamp = with_states(surface, |states| {
-                states
-                    .data_map
-                    .get::<CommitTimerStateUserData>()
-                    .and_then(|state| state.borrow_mut().timestamp.take())
-            });
-
-            if let Some(timestamp) = timestamp {
-                let barrier = with_states(surface, |states| {
-                    let barrier_state = states
+            if state.common.commit_timing_manager_state.is_some() {
+                let timestamp = with_states(surface, |states| {
+                    states
                         .data_map
-                        .get_or_insert(CommitTimerBarrierStateUserData::default);
-                    barrier_state.lock().unwrap().register(timestamp)
+                        .get::<CommitTimerStateUserData>()
+                        .and_then(|state| state.borrow_mut().timestamp.take())
                 });
 
-                state.schedule_commit_timing(surface, timestamp, Some(barrier));
+                if let Some(timestamp) = timestamp {
+                    let barrier = with_states(surface, |states| {
+                        let barrier_state = states
+                            .data_map
+                            .get_or_insert(CommitTimerBarrierStateUserData::default);
+                        barrier_state.lock().unwrap().register(timestamp)
+                    });
+
+                    state.schedule_commit_timing(surface, timestamp, Some(barrier));
+                }
             }
 
             let mut acquire_point = None;

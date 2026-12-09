@@ -13,7 +13,7 @@ use crate::{
     shell::{
         CosmicSurface, SeatExt, Shell, focus::target::KeyboardFocusTarget, grabs::SeatMoveGrabState,
     },
-    utils::prelude::OutputExt,
+    utils::{env, prelude::OutputExt},
     wayland::{
         handlers::{data_device::get_dnd_icon, image_copy_capture::SessionHolder},
         protocols::{
@@ -320,7 +320,7 @@ pub struct Common {
     pub dbus_state: DBusState,
     pub keyboard_layout_state: KeyboardLayoutState,
     pub background_effect_state: BackgroundEffectState,
-    pub commit_timing_manager_state: CommitTimingManagerState,
+    pub commit_timing_manager_state: Option<CommitTimingManagerState>,
     pub fifo_manager_state: FifoManagerState,
 
     // shell-related wayland state
@@ -791,7 +791,9 @@ impl State {
         let session_lock_layer_state =
             SessionLockLayerState::new::<State, _>(dh, client_not_sandboxed);
 
-        let commit_timing_manager_state = CommitTimingManagerState::unmanaged::<State>(dh);
+        let commit_timing_manager_state = env::bool_var("COSMIC_ENABLE_COMMIT_TIMING")
+            .unwrap_or(false)
+            .then(|| CommitTimingManagerState::unmanaged::<State>(dh));
 
         let fifo_manager_state = FifoManagerState::new::<State>(dh);
 
