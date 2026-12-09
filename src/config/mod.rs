@@ -472,8 +472,19 @@ impl Config {
                 .collect::<Vec<_>>();
 
             let mut found_outputs = Vec::new();
-            for (name, output_config) in infos.iter().map(|o| &o.connector).zip(configs) {
-                let output = outputs.iter().find(|o| &o.name() == name).unwrap().clone();
+            for (info, mut output_config) in infos.iter().zip(configs) {
+                // Match by the key the set was stored under: a virtual output's key has no
+                // connector name.
+                let output = outputs
+                    .iter()
+                    .find(|o| &CompOutputInfo::from((*o).clone()).0 == info)
+                    .unwrap()
+                    .clone();
+                // A virtual output exists because its client asked for it, so it is never
+                // brought back disabled.
+                if info.transient.is_some() && output_config.enabled == OutputState::Disabled {
+                    output_config.enabled = OutputState::Enabled;
+                }
                 let enabled = output_config.enabled.clone();
                 *output
                     .user_data()
@@ -603,6 +614,45 @@ impl Config {
         }
 
         Ok(())
+    }
+
+    /// The stored configuration of a virtual `output` for the current outputs: from the
+    /// stored set that is exactly the current one, or else from the fullest stored set with
+    /// the same physical outputs that contains this output's key. Virtual outputs are
+    /// created one at a time, so the sets on the way to a stored arrangement were never
+    /// stored themselves; matching on the physical outputs lets each one find its place.
+    pub fn stored_virtual_output_config(
+        &self,
+        outputs: impl Iterator<Item = Output>,
+        output: &Output,
+    ) -> Option<OutputConfig> {
+        let mut infos = outputs
+            .map(|o| CompOutputInfo::from(o).0)
+            .collect::<Vec<_>>();
+        infos.sort();
+        let key = CompOutputInfo::from(output.clone()).0;
+        let stored = &self.dynamic_conf.outputs().config;
+        let entry_of = |set: &Vec<OutputInfo>, configs: &Vec<OutputConfig>| {
+            set.iter()
+                .position(|info| *info == key)
+                .and_then(|i| configs.get(i))
+                .cloned()
+        };
+        if let Some(configs) = stored.get(&infos) {
+            return entry_of(&infos, configs);
+        }
+        let physical = |set: &[OutputInfo]| {
+            set.iter()
+                .filter(|info| info.transient.is_none())
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let current_physical = physical(&infos);
+        stored
+            .iter()
+            .filter(|(set, _)| set.contains(&key) && physical(set) == current_physical)
+            .max_by_key(|(set, _)| set.len())
+            .and_then(|(set, configs)| entry_of(set, configs))
     }
 
     pub fn write_outputs(
@@ -1076,11 +1126,23 @@ pub struct CompOutputInfo(OutputInfo);
 
 impl From<Output> for CompOutputInfo {
     fn from(o: Output) -> CompOutputInfo {
+        // A virtual output created through ext-transient-output is identified by its
+        // client's app id + sink tag: its connector name is allocated at runtime and it
+        // has no EDID.
+        if let Some(key) = crate::backend::virtual_output::transient_key(&o) {
+            return CompOutputInfo(OutputInfo {
+                connector: String::new(),
+                make: String::new(),
+                model: String::new(),
+                transient: Some(key),
+            });
+        }
         let physical = o.physical_properties();
         CompOutputInfo(OutputInfo {
             connector: o.name(),
             make: physical.make,
             model: physical.model,
+            transient: None,
         })
     }
 }

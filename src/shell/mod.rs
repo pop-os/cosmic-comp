@@ -950,6 +950,28 @@ impl Workspaces {
         self.sets.insert(output.clone(), set);
     }
 
+    /// The output that takes over the workspaces of `output` when it is removed.
+    ///
+    /// A virtual output's workspaces go to the nearest other virtual output (another screen
+    /// of the same viewer), by the gap between them and then the longest shared edge. The
+    /// last virtual output's go to the nearest output of any kind.
+    ///
+    /// TODO: Heuristic which output to move to otherwise.
+    /// It is supposed to be the *most* internal, we just pick the first one for now
+    /// and hope enumeration order works in our favor.
+    pub fn removal_target(&self, output: &Output) -> Option<Output> {
+        let others = || self.sets.keys().filter(move |o| *o != output);
+        if crate::backend::virtual_output::is_virtual_output(output) {
+            nearest_output(
+                output,
+                others().filter(|o| crate::backend::virtual_output::is_virtual_output(o)),
+            )
+            .or_else(|| nearest_output(output, others()))
+        } else {
+            others().next().cloned()
+        }
+    }
+
     pub fn remove_output<'a>(
         &mut self,
         output: &Output,
@@ -969,10 +991,7 @@ impl Workspaces {
                 }
             }
 
-            // TODO: Heuristic which output to move to.
-            // It is supposed to be the *most* internal, we just pick the first one for now
-            // and hope enumeration order works in our favor.
-            let new_output = self.sets.get_index(0).map(|(o, _)| o.clone());
+            let new_output = self.removal_target(output);
             if let Some(new_output) = new_output {
                 for seat in seats {
                     if &seat.active_output() == output {
@@ -5438,4 +5457,32 @@ pub fn check_grab_preconditions(
     }
 
     Some(start_data)
+}
+
+/// The output among `candidates` nearest to `output`: smallest gap between them, then the
+/// longest shared edge.
+fn nearest_output<'a>(
+    output: &Output,
+    candidates: impl Iterator<Item = &'a Output>,
+) -> Option<Output> {
+    let removed = output.geometry();
+    let gap = |o: &Output| {
+        let g = o.geometry();
+        let dx = (g.loc.x - (removed.loc.x + removed.size.w))
+            .max(removed.loc.x - (g.loc.x + g.size.w))
+            .max(0) as i64;
+        let dy = (g.loc.y - (removed.loc.y + removed.size.h))
+            .max(removed.loc.y - (g.loc.y + g.size.h))
+            .max(0) as i64;
+        dx * dx + dy * dy
+    };
+    let shared = |o: &Output| {
+        let g = o.geometry();
+        let x =
+            (g.loc.x + g.size.w).min(removed.loc.x + removed.size.w) - g.loc.x.max(removed.loc.x);
+        let y =
+            (g.loc.y + g.size.h).min(removed.loc.y + removed.size.h) - g.loc.y.max(removed.loc.y);
+        x.max(y).max(0) as i64
+    };
+    candidates.min_by_key(|o| (gap(o), -shared(o))).cloned()
 }

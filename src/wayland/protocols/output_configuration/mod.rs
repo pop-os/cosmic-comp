@@ -150,6 +150,20 @@ impl<'a> TryFrom<&'a mut PendingOutputConfigurationInner> for OutputConfiguratio
     }
 }
 
+/// The `wl_registry` name of an output's `wl_output` global, as clients see it (for
+/// ext-transient-output's `created` event). wayland-backend does not expose it; with the
+/// Rust backend the registry name is the global's id, which its Debug output shows as
+/// `InnerGlobalId { id: N, serial: S }`. `None` when there is no global (yet).
+pub fn output_global_name(output: &smithay::output::Output) -> Option<u32> {
+    let state = output.user_data().get::<OutputState>()?;
+    let global = state.lock().unwrap().global.clone()?;
+    let text = format!("{global:?}");
+    let rest = &text[text.find("id: ")? + 4..];
+    rest[..rest.find(|c: char| !c.is_ascii_digit())?]
+        .parse()
+        .ok()
+}
+
 struct OutputStateInner {
     enabled: bool,
     global: Option<GlobalId>,
