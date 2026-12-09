@@ -6,6 +6,7 @@ use crate::backend::render::Usage;
 use crate::backend::render::element::CosmicElement;
 use crate::backend::render::{element::AsGlowRenderer, workspace_elements};
 use crate::shell::CosmicMappedRenderElement;
+use crate::shell::PointerFocusTarget;
 use crate::shell::Shell;
 use crate::shell::WorkspaceRenderElement;
 use crate::utils::geometry::RectExt;
@@ -32,8 +33,10 @@ use smithay::backend::renderer::{
     Renderer,
     element::{AsRenderElements, RenderElement, surface::WaylandSurfaceRenderElement},
 };
+use smithay::desktop::WindowSurfaceType;
 use smithay::desktop::space::SpaceElement;
 use smithay::output::Output;
+use smithay::utils::Logical;
 use smithay::utils::Rectangle;
 use smithay::utils::Size;
 use smithay::utils::user_data::UserDataMap;
@@ -357,8 +360,40 @@ impl WorkspacesViewState {
         //
         Ok(workspaces_view_elements)
     }
+
+    pub fn focus_under(
+        &self,
+        relative_pos: Point<f64, Logical>,
+        surface_type: WindowSurfaceType,
+    ) -> Option<(PointerFocusTarget, Point<f64, Logical>)> {
+        None
+    }
 }
+
+#[derive(Clone, Debug)]
+enum WindowBarMsg {}
+
+struct WindowBar(IcedElement<WindowBarInternal>);
+
+struct WindowBarInternal;
+impl Program for WindowBarInternal {
+    type Message = WindowBarMsg;
+
+    fn view(&self) -> cosmic::Element<'_, Self::Message> {
+        cosmic::widget::button::standard("foo").into()
+    }
+}
+
+/*
+struct WorkspacesViewPointer;
+
+impl PointerTarget for WorkspacesViewPointer {
+}
+*/
 
 // TODO keyboard target
 // TODO touch target
 // TODO tablet tartget
+//
+//
+// pointer target under()

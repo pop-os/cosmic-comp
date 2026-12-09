@@ -673,6 +673,7 @@ dependencies = [
 name = "cosmic-comp"
 version = "1.0.0"
 dependencies = [
+ "aliasable",
  "anyhow",
  "bitflags 2.13.2",
  "calloop",
@@ -695,6 +696,7 @@ dependencies = [
  "iced_tiny_skia",
  "id_tree",
  "indexmap 2.14.2",
+ "itertools",
  "jiff",
  "keyframe",
  "libcosmic",
@@ -1393,6 +1395,12 @@ dependencies = [
  "egui",
  "emath",
 ]
+
+[[package]]
+name = "either"
+version = "1.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "emath"
@@ -2599,6 +2607,15 @@ dependencies = [
  "hermit-abi 0.3.9",
  "libc",
  "windows-sys 0.48.0",
+]
+
+[[package]]
+name = "itertools"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8b4baf93f58d4425749ca49a51c50ebab072c5df6994d08fed93541c331481dc"
+dependencies = [
+ "either",
 ]
 
 [[package]]
