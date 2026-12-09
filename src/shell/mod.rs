@@ -969,10 +969,14 @@ impl Workspaces {
                 }
             }
 
-            // TODO: Heuristic which output to move to.
-            // It is supposed to be the *most* internal, we just pick the first one for now
-            // and hope enumeration order works in our favor.
-            let new_output = self.sets.get_index(0).map(|(o, _)| o.clone());
+            // Move to the most internal output: the built-in panel when there is one (the
+            // screen that stays when external ones are unplugged), otherwise the first.
+            let new_output = self
+                .sets
+                .keys()
+                .find(|o| o.is_internal())
+                .or_else(|| self.sets.get_index(0).map(|(o, _)| o))
+                .cloned();
             if let Some(new_output) = new_output {
                 for seat in seats {
                     if &seat.active_output() == output {
