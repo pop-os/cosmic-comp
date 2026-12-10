@@ -1131,7 +1131,7 @@ where
     ),
     GrabbedStack(RescaleRenderElement<self::stack::CosmicStackRenderElement<R>>),
     GrabbedWindow(RescaleRenderElement<self::window::CosmicWindowRenderElement<R>>),
-    FocusIndicator(PixelShaderElement),
+    FocusIndicator(crate::backend::render::hollow::HollowShaderElement),
     Overlay(PixelShaderElement),
     StackHoverIndicator(IcedRenderElement<R>),
     #[cfg(feature = "debug")]
@@ -1583,6 +1583,17 @@ where
     CosmicMappedRenderElement<R>: RenderElement<R>,
 {
     fn from(elem: PixelShaderElement) -> Self {
+        CosmicMappedRenderElement::FocusIndicator(elem.into())
+    }
+}
+
+impl<R> From<crate::backend::render::hollow::HollowShaderElement> for CosmicMappedRenderElement<R>
+where
+    R: AsGlowRenderer,
+    R::TextureId: 'static,
+    CosmicMappedRenderElement<R>: RenderElement<R>,
+{
+    fn from(elem: crate::backend::render::hollow::HollowShaderElement) -> Self {
         CosmicMappedRenderElement::FocusIndicator(elem)
     }
 }

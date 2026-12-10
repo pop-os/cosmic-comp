@@ -90,6 +90,7 @@ use smithay_egui::EguiState;
 pub mod animations;
 pub mod cursor;
 pub mod element;
+pub mod hollow;
 pub mod shadow;
 pub mod wayland;
 use self::element::{AsGlowRenderer, CosmicElement};
@@ -215,21 +216,25 @@ impl IndicatorShader {
         alpha: f32,
         scale: f64,
         active_window_hint: [f32; 3],
-    ) -> PixelShaderElement {
+    ) -> hollow::HollowShaderElement {
         let t = thickness as i32;
         element_geo.loc -= (t, t).into();
         element_geo.size += (t * 2, t * 2).into();
         let outer_radius = inner_radius.map(|r| r + thickness);
 
-        IndicatorShader::element(
-            renderer,
-            key,
-            element_geo,
+        hollow::HollowShaderElement::outline(
+            IndicatorShader::element(
+                renderer,
+                key,
+                element_geo,
+                thickness,
+                outer_radius,
+                alpha,
+                scale,
+                active_window_hint,
+            ),
             thickness,
             outer_radius,
-            alpha,
-            scale,
-            active_window_hint,
         )
     }
 
