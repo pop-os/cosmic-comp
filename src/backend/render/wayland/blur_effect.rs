@@ -566,6 +566,22 @@ fn blit_from_active_fb(
     }
 }
 
+/// How much of the texture a blur step needs to clear. Each step only draws into the top-left
+/// corner, but the shaders read a few texels past it (up to `offset`, plus one for linear
+/// filtering). We clear those too, so those samples still see transparent pixels like before.
+fn clear_size(
+    target: Size<i32, Physical>,
+    full: Size<i32, Physical>,
+    offset: f64,
+) -> Size<i32, Physical> {
+    let margin = offset.ceil() as i32 + 2;
+    (
+        (target.w + margin).min(full.w),
+        (target.h + margin).min(full.h),
+    )
+        .into()
+}
+
 fn render_blur(
     renderer: &mut GlesRenderer,
     shaders: &BlurShaders,
@@ -595,9 +611,11 @@ fn render_blur(
         )?;
         frame.clear(
             Color32F::new(0., 0., 0., 0.),
-            &[Rectangle::from_size(
+            &[Rectangle::from_size(clear_size(
+                target_tex_size,
                 tex_size.to_logical(1, Transform::Normal).to_physical(1),
-            )],
+                offset,
+            ))],
         )?;
         frame.with_context(|gl| unsafe {
             gl.TexParameteri(
@@ -658,9 +676,11 @@ fn render_blur(
         )?;
         frame.clear(
             Color32F::new(0., 0., 0., 0.),
-            &[Rectangle::from_size(
+            &[Rectangle::from_size(clear_size(
+                target_tex_size,
                 tex_size.to_logical(1, Transform::Normal).to_physical(1),
-            )],
+                offset,
+            ))],
         )?;
         frame.with_context(|gl| unsafe {
             gl.TexParameteri(
