@@ -2112,7 +2112,7 @@ impl Shell {
                 self.outputs().find(|o| {
                     self.override_redirect_windows.iter().any(|or| {
                         if or.wl_surface().as_ref() == Some(surface) {
-                            or.geometry()
+                            or.last_configure()
                                 .as_global()
                                 .intersection(o.geometry())
                                 .is_some()
