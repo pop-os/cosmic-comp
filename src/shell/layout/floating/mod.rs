@@ -1017,26 +1017,12 @@ impl FloatingLayout {
             } else {
                 geo.size.w += amount;
             }
-            if edge.contains(ResizeEdge::LEFT) {
-                if direction == ResizeDirection::Inwards {
-                    geo.loc.x += amount;
-                } else {
-                    geo.loc.x = (geo.loc.x as u32).saturating_sub(amount as u32) as i32;
-                }
-            }
         }
         if edge.contains(ResizeEdge::BOTTOM) || edge.contains(ResizeEdge::TOP) {
             if direction == ResizeDirection::Inwards {
                 geo.size.h = (geo.size.h as u32).saturating_sub(amount as u32) as i32;
             } else {
                 geo.size.h += amount;
-            }
-            if edge.contains(ResizeEdge::TOP) {
-                if direction == ResizeDirection::Inwards {
-                    geo.loc.y += amount;
-                } else {
-                    geo.loc.y = (geo.loc.y as u32).saturating_sub(amount as u32) as i32;
-                }
             }
         }
 
@@ -1052,9 +1038,33 @@ impl FloatingLayout {
 
         geo.size.w = min_width.max(geo.size.w).min(max_width);
         geo.size.h = min_height.max(geo.size.h).min(max_height);
-        let Some(geo) = geo.intersection(bounding_box) else {
-            return false;
-        };
+
+        let right = original_geo.loc.x + original_geo.size.w;
+        let bottom = original_geo.loc.y + original_geo.size.h;
+        if direction == ResizeDirection::Outwards {
+            if edge.contains(ResizeEdge::RIGHT) {
+                let limit = right.max(bounding_box.loc.x + bounding_box.size.w);
+                geo.size.w = geo.size.w.min(limit - original_geo.loc.x);
+            }
+            if edge.contains(ResizeEdge::LEFT) {
+                let limit = original_geo.loc.x.min(bounding_box.loc.x);
+                geo.size.w = geo.size.w.min(right - limit);
+            }
+            if edge.contains(ResizeEdge::BOTTOM) {
+                let limit = bottom.max(bounding_box.loc.y + bounding_box.size.h);
+                geo.size.h = geo.size.h.min(limit - original_geo.loc.y);
+            }
+            if edge.contains(ResizeEdge::TOP) {
+                let limit = original_geo.loc.y.min(bounding_box.loc.y);
+                geo.size.h = geo.size.h.min(bottom - limit);
+            }
+        }
+        if edge.contains(ResizeEdge::LEFT) {
+            geo.loc.x = right - geo.size.w;
+        }
+        if edge.contains(ResizeEdge::TOP) {
+            geo.loc.y = bottom - geo.size.h;
+        }
 
         *mapped.resize_state.lock().unwrap() = Some(ResizeState::Resizing(ResizeData {
             edges: edge,
