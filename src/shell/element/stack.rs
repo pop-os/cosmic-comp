@@ -681,11 +681,11 @@ impl CosmicStack {
 
             let mut geo = SpaceElement::geometry(&p.windows[p.active]).to_f64();
             geo.size.h += TAB_HEIGHT as f64;
+            // Scale before clamping, like windows do, so a scaled-up shadow still fits its tile.
+            geo = geo.upscale(scale);
             if let Some(max_size) = max_size {
                 geo.size = geo.size.clamp(Size::default(), max_size.to_f64());
             }
-
-            geo = geo.upscale(scale);
             geo.loc += location.to_f64().to_logical(output_scale);
 
             let window_key =

@@ -5482,13 +5482,21 @@ fn render_new_tree_windows<R>(
                 } else {
                     Some(geo.size.as_logical())
                 };
+                // While animating, the window is stretched from its current size to `geo`, so the
+                // shadow must fill `geo` too.
+                let shadow_scale = if animating && !is_overview {
+                    let current = geo.size.as_logical().to_f64() / mapped.geometry().size.to_f64();
+                    current.x.max(current.y)
+                } else {
+                    scale.x.min(scale.y)
+                };
                 let shadow_element = mapped.shadow_render_element(
                     renderer,
                     geo.loc.as_logical().to_physical_precise_round(output_scale)
                         - elem_geometry.loc,
                     max_size,
                     Scale::from(output_scale),
-                    scale.x.min(scale.y),
+                    shadow_scale,
                     alpha,
                 );
 
