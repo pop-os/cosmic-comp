@@ -1,4 +1,5 @@
 use super::window::{Focus, RESIZE_BORDER};
+use crate::backend::render::hollow::HollowShaderElement;
 use crate::{
     backend::render::{
         IndicatorShader, Key, Usage, cursor::CursorState, element::AsGlowRenderer,
@@ -43,7 +44,6 @@ use smithay::{
         renderer::{
             ImportAll, ImportMem, Renderer,
             element::{Element, Id as RendererId, Kind, RenderElement, UnderlyingStorage},
-            gles::element::PixelShaderElement,
             glow::GlowRenderer,
             utils::{CommitCounter, DamageSet, OpaqueRegions},
         },
@@ -765,16 +765,23 @@ impl CosmicStack {
 
             if !maximized {
                 let (r, g, b, a) = p.theme.cosmic().bg_divider().into_components();
-                push_above(CosmicStackRenderElement::Border(IndicatorShader::element(
-                    renderer,
-                    Key::Window(Usage::Border, window_key.clone()),
-                    geo.to_i32_round().as_local(),
-                    1,
-                    radii.unwrap_or([0; 4]),
-                    a * alpha,
-                    scale.x,
-                    [r, g, b],
-                )));
+                let radii = radii.unwrap_or([0; 4]);
+                push_above(CosmicStackRenderElement::Border(
+                    HollowShaderElement::outline(
+                        IndicatorShader::element(
+                            renderer,
+                            Key::Window(Usage::Border, window_key.clone()),
+                            geo.to_i32_round().as_local(),
+                            1,
+                            radii,
+                            a * alpha,
+                            scale.x,
+                            [r, g, b],
+                        ),
+                        1,
+                        radii,
+                    ),
+                ));
             };
 
             let radii = radii.map(|[_, _, c, d]| [0, 0, c, d]);
@@ -1955,8 +1962,8 @@ impl TabletToolTarget<State> for CosmicStack {
 
 pub enum CosmicStackRenderElement<R: Renderer + ImportAll + ImportMem> {
     Header(IcedRenderElement<R>),
-    Shadow(PixelShaderElement),
-    Border(PixelShaderElement),
+    Shadow(HollowShaderElement),
+    Border(HollowShaderElement),
     Window(SurfaceRenderElement<R>),
 }
 

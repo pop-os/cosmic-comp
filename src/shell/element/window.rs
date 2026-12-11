@@ -1,3 +1,4 @@
+use crate::backend::render::hollow::HollowShaderElement;
 use crate::{
     backend::render::{
         IndicatorShader, Key, Usage, cursor::CursorState, element::AsGlowRenderer,
@@ -26,7 +27,6 @@ use smithay::{
         renderer::{
             ImportAll, ImportMem, Renderer,
             element::{Element, Id as RendererId, Kind, RenderElement, UnderlyingStorage},
-            gles::element::PixelShaderElement,
             glow::GlowRenderer,
             utils::{CommitCounter, DamageSet, OpaqueRegions},
         },
@@ -532,15 +532,19 @@ impl CosmicWindow {
                 CosmicMappedKey(CosmicMappedKeyInner::Window(Arc::downgrade(&self.0.0)));
 
             let (r, g, b, a) = bg_divider.into_components();
-            let elem = CosmicWindowRenderElement::Border(IndicatorShader::element(
-                renderer,
-                Key::Window(Usage::Border, window_key.clone()),
-                geo.to_i32_round().as_local(),
+            let elem = CosmicWindowRenderElement::Border(HollowShaderElement::outline(
+                IndicatorShader::element(
+                    renderer,
+                    Key::Window(Usage::Border, window_key.clone()),
+                    geo.to_i32_round().as_local(),
+                    1,
+                    radii,
+                    a * alpha,
+                    scale.x,
+                    [r, g, b],
+                ),
                 1,
                 radii,
-                a * alpha,
-                scale.x,
-                [r, g, b],
             ));
             push_above(elem);
         }
@@ -1403,8 +1407,8 @@ impl WaylandFocus for CosmicWindow {
 
 pub enum CosmicWindowRenderElement<R: AsGlowRenderer + ImportAll + ImportMem> {
     Header(IcedRenderElement<R>),
-    Shadow(PixelShaderElement),
-    Border(PixelShaderElement),
+    Shadow(HollowShaderElement),
+    Border(HollowShaderElement),
     Window(SurfaceRenderElement<R>),
 }
 
