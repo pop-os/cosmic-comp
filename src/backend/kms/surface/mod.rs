@@ -13,7 +13,7 @@ use crate::{
     utils::prelude::*,
     wayland::handlers::{
         compositor::recursive_frame_time_estimation,
-        image_copy_capture::{FrameHolder, PendingImageCopyData, SessionData, submit_buffer},
+        image_copy_capture::{FrameHolder, SessionData, submit_buffer},
     },
 };
 
@@ -94,7 +94,7 @@ use std::{
     sync::{
         Arc, RwLock,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, SyncSender},
+        mpsc::SyncSender,
     },
     thread::JoinHandle,
     time::Duration,
@@ -172,11 +172,7 @@ pub struct SurfaceThreadState {
 pub type GbmDrmOutput = DrmOutput<
     GbmAllocator<DrmDeviceFd>,
     GbmFramebufferExporter<DrmDeviceFd>,
-    Option<(
-        OutputPresentationFeedback,
-        Receiver<PendingImageCopyData>,
-        Duration,
-    )>,
+    Option<(OutputPresentationFeedback, Duration)>,
     DrmDeviceFd,
 >;
 
@@ -836,7 +832,7 @@ impl SurfaceThreadState {
         let _ = self.vblank_frame.take();
 
         // mark last frame completed
-        if let Ok(Some(Some((mut feedback, frames, estimated_presentation_time)))) =
+        if let Ok(Some(Some((mut feedback, estimated_presentation_time)))) =
             compositor.frame_submitted()
             && self.mirroring.is_none()
         {
@@ -915,14 +911,6 @@ impl SurfaceThreadState {
             feedback.presented(clock, refresh, sequence as u64, flags);
 
             self.timings.presented(clock);
-
-            while let Ok(pending_image_copy_data) = frames.recv() {
-                pending_image_copy_data.send_success_when_ready(
-                    self.output.current_transform(),
-                    &self.loop_handle,
-                    clock,
-                );
-            }
         }
 
         let redraw_needed = match mem::replace(&mut self.state, QueueState::Idle) {
@@ -991,7 +979,8 @@ impl SurfaceThreadState {
             };
         }
 
-        let estimated_presentation = self.timings.next_presentation_time(&self.clock);
+        let estimated_presentation =
+            Duration::from(self.clock.now()) + self.timings.next_presentation_time(&self.clock);
         let render_start = self.timings.next_render_time(&self.clock);
 
         let timer = if render_start.is_zero() {
@@ -1368,14 +1357,11 @@ impl SurfaceThreadState {
 
         match res {
             Ok(frame_result) => {
-                let (tx, rx) = std::sync::mpsc::channel();
-
                 let feedback = if !frame_result.is_empty && self.mirroring.is_none() {
                     Some((
                         self.shell
                             .read()
                             .take_presentation_feedback(&self.output, &frame_result.states),
-                        rx,
                         estimated_presentation,
                     ))
                 } else {
@@ -1411,17 +1397,16 @@ impl SurfaceThreadState {
                             };
                         }
 
-                        let now = self.clock.now();
                         for (session, frame, res) in frames {
                             if let Err(err) = send_screencopy_result(
                                 &mut renderer,
                                 &self.output,
                                 &mut pre_postprocess_data,
-                                &tx,
+                                &self.loop_handle,
                                 &frame_result,
                                 &elements,
                                 (&session, frame, res),
-                                now.into(),
+                                estimated_presentation,
                             ) {
                                 tracing::warn!(?err, "Failed to screencopy");
                             }
@@ -1715,7 +1700,7 @@ fn send_screencopy_result<'a>(
     renderer: &mut GlMultiRenderer<'a>,
     output: &Output,
     pre_postprocess_data: &mut PrePostprocessData,
-    tx: &std::sync::mpsc::Sender<PendingImageCopyData>,
+    loop_handle: &LoopHandle<'static, SurfaceThreadState>,
     frame_result: &RenderFrameResult<GbmBuffer, GbmFramebuffer, CosmicElement<GlMultiRenderer<'a>>>,
     elements: &[CosmicElement<GlMultiRenderer<'a>>],
     (session, frame, res): (
@@ -1901,12 +1886,7 @@ fn send_screencopy_result<'a>(
         // Don't reference `Buffer`s since we blit from framebuffer/postprocess buffer
         vec![],
     )? {
-        if frame_result.is_empty {
-            data.frame
-                .success(transform, data.damage, presentation_time);
-        } else {
-            let _ = tx.send(data);
-        }
+        data.send_success_when_ready(transform, loop_handle, presentation_time);
     }
 
     Ok(())
