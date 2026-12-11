@@ -880,9 +880,10 @@ impl Workspaces {
         }
     }
 
-    pub fn add_output(
+    pub fn add_output<'a>(
         &mut self,
         output: &Output,
+        seats: impl Iterator<Item = &'a Seat<State>>,
         workspace_state: &mut WorkspaceUpdateGuard<'_, State>,
     ) {
         if self.sets.contains_key(output) {
@@ -948,6 +949,18 @@ impl Workspaces {
             }
         }
         self.sets.insert(output.clone(), set);
+
+        for seat in seats {
+            if !self.sets.contains_key(&seat.active_output()) {
+                seat.set_active_output(output);
+            }
+            if seat
+                .focused_output()
+                .is_some_and(|focused| !self.sets.contains_key(&focused))
+            {
+                seat.set_focused_output(None);
+            }
+        }
     }
 
     pub fn remove_output<'a>(
@@ -1565,9 +1578,12 @@ impl Drop for OutputId {
 impl Common {
     pub fn add_output(&mut self, output: &Output) {
         let mut shell = self.shell.write();
-        shell
-            .workspaces
-            .add_output(output, &mut self.workspace_state.update());
+        let shell_ref = &mut *shell;
+        shell_ref.workspaces.add_output(
+            output,
+            shell_ref.seats.iter(),
+            &mut self.workspace_state.update(),
+        );
 
         output
             .user_data()
