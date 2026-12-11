@@ -566,6 +566,30 @@ fn blit_from_active_fb(
     }
 }
 
+/// What a blur step needs to clear. Each step only draws into the top-left corner, but the
+/// shaders read a few texels past it (up to `offset`, plus one for linear filtering). Reads past
+/// the left or top edge wrap around to the right or bottom edge (the textures use GL_REPEAT), so
+/// we clear those strips too. That way every sample outside the drawn area still sees
+/// transparent pixels, like when the whole texture was cleared.
+fn clear_rects(
+    target: Size<i32, Physical>,
+    full: Size<i32, Physical>,
+    offset: f64,
+) -> [Rectangle<i32, Physical>; 4] {
+    let margin = offset.ceil() as i32 + 2;
+    let (w, h) = (
+        (target.w + margin).min(full.w),
+        (target.h + margin).min(full.h),
+    );
+    let (mw, mh) = (margin.min(full.w), margin.min(full.h));
+    [
+        Rectangle::from_size((w, h).into()),
+        Rectangle::new((full.w - mw, 0).into(), (mw, h).into()),
+        Rectangle::new((0, full.h - mh).into(), (w, mh).into()),
+        Rectangle::new((full.w - mw, full.h - mh).into(), (mw, mh).into()),
+    ]
+}
+
 fn render_blur(
     renderer: &mut GlesRenderer,
     shaders: &BlurShaders,
@@ -595,9 +619,11 @@ fn render_blur(
         )?;
         frame.clear(
             Color32F::new(0., 0., 0., 0.),
-            &[Rectangle::from_size(
+            &clear_rects(
+                target_tex_size,
                 tex_size.to_logical(1, Transform::Normal).to_physical(1),
-            )],
+                offset,
+            ),
         )?;
         frame.with_context(|gl| unsafe {
             gl.TexParameteri(
@@ -658,9 +684,11 @@ fn render_blur(
         )?;
         frame.clear(
             Color32F::new(0., 0., 0., 0.),
-            &[Rectangle::from_size(
+            &clear_rects(
+                target_tex_size,
                 tex_size.to_logical(1, Transform::Normal).to_physical(1),
-            )],
+                offset,
+            ),
         )?;
         frame.with_context(|gl| unsafe {
             gl.TexParameteri(
