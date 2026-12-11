@@ -20,7 +20,7 @@ use cosmic_config::ConfigSet;
 use smithay::{
     backend::libei::EiInputSeat,
     reexports::{
-        calloop::{self, LoopHandle, generic::Generic},
+        calloop::{self, LoopHandle, RegistrationToken, generic::Generic},
         reis::eis,
         wayland_server::Client,
     },
@@ -160,7 +160,7 @@ pub fn listen(
     listener: UnixListener,
     xwayland: Client,
     ei_sender: calloop::channel::Sender<EiRequest>,
-) {
+) -> Option<RegistrationToken> {
     let source = Generic::new(listener, calloop::Interest::READ, calloop::Mode::Level);
     let result = handle.insert_source(source, move |_, listener, _| {
         loop {
@@ -202,8 +202,12 @@ pub fn listen(
         }
         Ok(calloop::PostAction::Continue)
     });
-    if let Err(err) = result {
-        error!(?err, "Failed to listen for Xwayland EI connections");
+    match result {
+        Ok(token) => Some(token),
+        Err(err) => {
+            error!(?err, "Failed to listen for Xwayland EI connections");
+            None
+        }
     }
 }
 
