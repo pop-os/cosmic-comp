@@ -28,7 +28,7 @@ use smithay::{
             element::{Element, Id as RendererId, Kind, RenderElement, UnderlyingStorage},
             gles::element::PixelShaderElement,
             glow::GlowRenderer,
-            utils::{CommitCounter, DamageSet, OpaqueRegions},
+            utils::{CommitCounter, DamageSet, OpaqueRegions, with_renderer_surface_state},
         },
     },
     desktop::{WindowSurfaceType, space::SpaceElement},
@@ -493,6 +493,16 @@ impl CosmicWindow {
                 p.appearance_conf,
             )
         });
+        let has_buffer = self.0.with_program(|p| {
+            p.window.wl_surface().is_some_and(|surface| {
+                with_renderer_surface_state(&surface, |state| state.buffer().is_some())
+                    .unwrap_or(false)
+            })
+        });
+        if !has_buffer {
+            return;
+        }
+
         let clip = ((!is_tiled && appearance.clip_floating_windows)
             || (is_tiled && appearance.clip_tiled_windows))
             && !is_maximized;
