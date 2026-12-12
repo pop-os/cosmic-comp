@@ -5061,7 +5061,7 @@ fn render_old_tree(
                 if let Some(minimize_geo) = minimize_geo {
                     scaled_geo = Some(
                         ease(
-                            EaseInOutCubic,
+                            Linear, // `percentage` is already eased using a function
                             EaseRectangle(*original_geo),
                             EaseRectangle(*minimize_geo),
                             percentage,
@@ -5712,16 +5712,13 @@ fn render_new_tree(
                 )
             });
 
-            let was_minimized = if let Data::Mapped {
+            if let Data::Mapped {
                 minimize_rect: Some(minimize_rect),
                 ..
             } = &data
             {
                 old_geo = Some((*minimize_rect, (percentage * 2.0).min(1.0)));
-                true
-            } else {
-                false
-            };
+            }
 
             let (scale, offset) = scaled_geo
                 .map(|adapted_geo| scale_to_center(original_geo, adapted_geo))
@@ -5743,23 +5740,13 @@ fn render_new_tree(
                 swap_desc.is_none_or(|desc| desc.node != node_id && desc.stack_window.is_none())
             }) {
                 (
-                    if was_minimized {
-                        ease(
-                            EaseInOutCubic,
-                            EaseRectangle(old_geo),
-                            EaseRectangle(new_geo),
-                            percentage,
-                        )
-                        .unwrap()
-                    } else {
-                        ease(
-                            Linear,
-                            EaseRectangle(old_geo),
-                            EaseRectangle(new_geo),
-                            percentage,
-                        )
-                        .unwrap()
-                    },
+                    ease(
+                        Linear, // `percentage` is already eased using a function
+                        EaseRectangle(old_geo),
+                        EaseRectangle(new_geo),
+                        percentage,
+                    )
+                    .unwrap(),
                     alpha,
                     old_geo != new_geo,
                 )

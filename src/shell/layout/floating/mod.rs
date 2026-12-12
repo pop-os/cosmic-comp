@@ -10,7 +10,7 @@ use cosmic_comp_config::AppearanceConfig;
 use cosmic_settings_config::shortcuts::action::ResizeDirection;
 use keyframe::{
     ease,
-    functions::{EaseInOutCubic, EaseOutCubic},
+    functions::{EaseInOutCubic, EaseOutCubic, Linear},
 };
 use smallvec::SmallVec;
 use smithay::{
@@ -101,25 +101,36 @@ impl Animation {
         }
     }
 
+    fn duration(&self) -> Duration {
+        match self {
+            Animation::Tiled { .. } => ANIMATION_DURATION,
+            Animation::Minimize { .. } | Animation::Unminimize { .. } => {
+                MINIMIZE_ANIMATION_DURATION
+            }
+            Animation::Shake { .. } => SHAKE_ANIMATION_DURATION,
+        }
+    }
+
+    fn progress(&self) -> f32 {
+        let duration = self.duration();
+        Instant::now()
+            .duration_since(*self.start())
+            .min(duration)
+            .as_secs_f32()
+            / duration.as_secs_f32()
+    }
+
+    fn eased_progress(&self) -> f32 {
+        ease(EaseInOutCubic, 0.0, 1.0, self.progress())
+    }
+
     fn alpha(&self) -> f32 {
         match self {
             Animation::Tiled { .. } | Animation::Shake { .. } => 1.0,
-            Animation::Minimize { start, .. } => {
-                let percentage = Instant::now()
-                    .duration_since(*start)
-                    .min(MINIMIZE_ANIMATION_DURATION)
-                    .as_secs_f32()
-                    / MINIMIZE_ANIMATION_DURATION.as_secs_f32();
-                1.0 - ((percentage - 0.5).max(0.0) * 2.0)
-            }
-            Animation::Unminimize { start, .. } => {
-                let percentage = Instant::now()
-                    .duration_since(*start)
-                    .min(MINIMIZE_ANIMATION_DURATION)
-                    .as_secs_f32()
-                    / MINIMIZE_ANIMATION_DURATION.as_secs_f32();
-                (percentage * 2.0).min(1.0)
-            }
+            // Fade out over the second half, as the window arrives at its icon.
+            Animation::Minimize { .. } => 1.0 - ((self.eased_progress() - 0.5).max(0.0) * 2.0),
+            // Fade in over the first half, as the window leaves its icon.
+            Animation::Unminimize { .. } => (self.eased_progress() * 2.0).min(1.0),
         }
     }
 
@@ -145,13 +156,9 @@ impl Animation {
         tiled_state: Option<&TiledCorners>,
         gaps: (i32, i32),
     ) -> Rectangle<i32, Local> {
-        let (duration, target_rect) = match self {
-            Animation::Shake { start, geometry } => {
-                let progress = Instant::now()
-                    .duration_since(*start)
-                    .min(SHAKE_ANIMATION_DURATION)
-                    .as_secs_f32()
-                    / SHAKE_ANIMATION_DURATION.as_secs_f32();
+        let target_rect = match self {
+            Animation::Shake { geometry, .. } => {
+                let progress = self.progress();
                 let envelope: f32 = ease(EaseOutCubic, 1.0, 0.0, progress);
                 let offset =
                     (SHAKE_AMPLITUDE * envelope * (progress * 3.0 * std::f32::consts::TAU).sin())
@@ -166,29 +173,24 @@ impl Animation {
             }
             | Animation::Unminimize {
                 target_geometry, ..
-            } => (MINIMIZE_ANIMATION_DURATION, *target_geometry),
+            } => *target_geometry,
             Animation::Tiled { .. } => {
-                let target_geometry = if let Some(target_rect) =
+                if let Some(target_rect) =
                     tiled_state.map(|state| state.relative_geometry(output_geometry, gaps))
                 {
                     target_rect
                 } else {
                     current_geometry
-                };
-                (ANIMATION_DURATION, target_geometry)
+                }
             }
         };
         let previous_rect = *self.previous_geometry();
-        let start = *self.start();
-        let now = Instant::now();
-        let progress =
-            now.duration_since(start).min(duration).as_secs_f64() / duration.as_secs_f64();
 
         ease(
-            EaseInOutCubic,
+            Linear, // The progress is already eased using a function
             EaseRectangle(previous_rect),
             EaseRectangle(target_rect),
-            progress,
+            self.eased_progress(),
         )
         .unwrap()
     }
@@ -1465,14 +1467,8 @@ impl FloatingLayout {
 
     pub fn update_animation_state(&mut self) {
         let was_empty = self.animations.is_empty();
-        self.animations.retain(|_, anim| {
-            let duration = match anim {
-                Animation::Tiled { .. } => ANIMATION_DURATION,
-                Animation::Shake { .. } => SHAKE_ANIMATION_DURATION,
-                _ => MINIMIZE_ANIMATION_DURATION,
-            };
-            Instant::now().duration_since(*anim.start()) < duration
-        });
+        self.animations
+            .retain(|_, anim| Instant::now().duration_since(*anim.start()) < anim.duration());
         if self.animations.is_empty() != was_empty {
             self.dirty.store(true, Ordering::SeqCst);
         }
