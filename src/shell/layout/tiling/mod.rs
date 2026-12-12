@@ -5083,7 +5083,7 @@ fn render_old_tree(
                     .unwrap_or(*original_geo);
 
                 let alpha = if minimize_geo.is_some() {
-                    1.0 - ((percentage - 0.5).max(0.0) * 2.0)
+                    super::minimize_alpha(percentage)
                 } else {
                     1.0 - percentage
                 };
@@ -5717,7 +5717,7 @@ fn render_new_tree(
                 ..
             } = &data
             {
-                old_geo = Some((*minimize_rect, (percentage * 2.0).min(1.0)));
+                old_geo = Some((*minimize_rect, super::unminimize_alpha(percentage)));
             }
 
             let (scale, offset) = scaled_geo

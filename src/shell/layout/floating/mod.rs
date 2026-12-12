@@ -127,10 +127,8 @@ impl Animation {
     fn alpha(&self) -> f32 {
         match self {
             Animation::Tiled { .. } | Animation::Shake { .. } => 1.0,
-            // Fade out over the second half, as the window arrives at its icon.
-            Animation::Minimize { .. } => 1.0 - ((self.eased_progress() - 0.5).max(0.0) * 2.0),
-            // Fade in over the first half, as the window leaves its icon.
-            Animation::Unminimize { .. } => (self.eased_progress() * 2.0).min(1.0),
+            Animation::Minimize { .. } => super::minimize_alpha(self.eased_progress()),
+            Animation::Unminimize { .. } => super::unminimize_alpha(self.eased_progress()),
         }
     }
 
