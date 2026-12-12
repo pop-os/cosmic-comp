@@ -111,6 +111,8 @@ pub struct Workspace {
     pub pinned: bool,
     pub id: Option<String>,
     pub name: Option<String>,
+    // Has changes to pinned state that need persisting
+    pub needs_persist: bool,
 
     pub handle: WorkspaceHandle,
     pub focus_stack: FocusStacks,
@@ -402,6 +404,7 @@ impl Workspace {
             pinned: false,
             id: None,
             name: None,
+            needs_persist: false,
             handle,
             focus_stack: FocusStacks::default(),
             image_copy: ImageCopySessions::default(),
@@ -436,6 +439,7 @@ impl Workspace {
             pinned: true,
             id: pinned.id.clone(),
             name: pinned.name.clone(),
+            needs_persist: false,
             handle,
             focus_stack: FocusStacks::default(),
             image_copy: ImageCopySessions::default(),
@@ -611,6 +615,9 @@ impl Workspace {
         }
         if explicit {
             self.output_stack.clear();
+            if self.pinned {
+                self.needs_persist = true;
+            }
         }
         if let Some(pos) = self
             .output_stack
@@ -662,6 +669,7 @@ impl Workspace {
         } else {
             workspace_state.remove_workspace_state(&self.handle, WState::Pinned);
         }
+        self.needs_persist = true;
     }
 
     pub fn unmap_element(&mut self, mapped: &CosmicMapped) -> Option<WorkspaceRestoreData> {
@@ -1505,6 +1513,9 @@ impl Workspace {
 
             self.floating_layer
                 .map_maximized(window, original_geometry, false);
+        }
+        if self.pinned {
+            self.needs_persist = true;
         }
     }
 

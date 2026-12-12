@@ -57,8 +57,6 @@ impl WorkspaceHandler for State {
                     if let Some(workspace) = shell.workspaces.space_for_handle_mut(&workspace) {
                         let mut update = self.common.workspace_state.update();
                         workspace.set_pinned(pinned, &mut update);
-                        // TODO: Also need to update on changing other properties that are saved
-                        shell.workspaces.persist(&self.common.config);
                     }
                 }
                 Request::MoveBefore {
