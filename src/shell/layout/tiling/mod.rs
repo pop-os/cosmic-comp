@@ -2347,11 +2347,11 @@ impl TilingLayout {
         }
     }
 
-    pub fn blockers_for<'a>(
-        &'a self,
-        surface: &'a WlSurface,
+    pub fn blockers_for(
+        &self,
+        surface: &WlSurface,
         acked: Serial,
-    ) -> impl Iterator<Item = &'a TilingBlocker> + 'a {
+    ) -> impl Iterator<Item = &TilingBlocker> {
         self.queue
             .trees
             .iter()
