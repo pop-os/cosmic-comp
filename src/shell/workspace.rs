@@ -17,7 +17,7 @@ use crate::{
         handlers::image_copy_capture::ImageCopySessions,
         protocols::{
             toplevel_info::{toplevel_enter_output, toplevel_leave_output},
-            workspace::{WorkspaceHandle, WorkspaceUpdateGuard},
+            workspace::{State as WState, WorkspaceHandle, WorkspaceUpdateGuard},
         },
     },
 };
@@ -642,6 +642,26 @@ impl Workspace {
         self.output_stack
             .iter()
             .any(|i| output_matches(i, output, disambiguate))
+    }
+
+    pub fn set_pinned(
+        &mut self,
+        pinned: bool,
+        workspace_state: &mut WorkspaceUpdateGuard<'_, State>,
+    ) {
+        self.pinned = pinned;
+        if pinned {
+            if self.id.is_none() {
+                let id = crate::shell::random_workspace_id();
+                workspace_state
+                    .set_id(&self.handle, &id)
+                    .expect("workspace already has id");
+                self.id = Some(id);
+            }
+            workspace_state.add_workspace_state(&self.handle, WState::Pinned);
+        } else {
+            workspace_state.remove_workspace_state(&self.handle, WState::Pinned);
+        }
     }
 
     pub fn unmap_element(&mut self, mapped: &CosmicMapped) -> Option<WorkspaceRestoreData> {
