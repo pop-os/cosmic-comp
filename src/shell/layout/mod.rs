@@ -17,11 +17,11 @@ use super::CosmicSurface;
 pub mod floating;
 pub mod tiling;
 
-pub fn minimize_alpha(progress: f32) -> f32 {
+fn minimize_alpha(progress: f32) -> f32 {
     1.0 - ((progress - 0.5).max(0.0) * 2.0)
 }
 
-pub fn unminimize_alpha(progress: f32) -> f32 {
+fn unminimize_alpha(progress: f32) -> f32 {
     (progress * 2.0).min(1.0)
 }
 
