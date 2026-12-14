@@ -9,9 +9,9 @@ use smithay::{
         allocator::{Fourcc, Modifier},
         egl::EGLDevice,
         renderer::{
-            buffer_dimensions,
+            Bind, ExportMem, Offscreen, buffer_dimensions,
             damage::OutputDamageTracker,
-            gles::{Capability, GlesRenderer},
+            gles::{Capability, GlesError, GlesRenderbuffer, GlesRenderer},
             glow::GlowRenderer,
             utils::with_renderer_surface_state,
         },
@@ -20,7 +20,7 @@ use smithay::{
     input::{Seat, pointer::PointerHandle},
     output::Output,
     reexports::wayland_server::protocol::{wl_pointer::WlPointer, wl_shm::Format as ShmFormat},
-    utils::{Buffer as BufferCoords, Point, Size, Transform},
+    utils::{Buffer as BufferCoords, Point, Rectangle, Size, Transform},
     wayland::{
         dmabuf::get_dmabuf,
         image_capture_source::ImageCaptureSource,
@@ -455,7 +455,7 @@ fn constraints_for_renderer(
 ) -> BufferConstraints {
     let mut constraints = BufferConstraints {
         size,
-        shm: vec![ShmFormat::Abgr8888, ShmFormat::Xbgr8888],
+        shm: shm_formats(supports_bgra_readback(renderer)),
         dma: None,
     };
 
@@ -493,8 +493,70 @@ fn constraints_for_renderer(
     constraints
 }
 
+/// 8-bit shm formats in order of preference, like the dmabuf formats. Portals
+/// pass this order on to PipeWire, where it can decide the negotiated format.
+fn shm_formats(bgra_readback: bool) -> Vec<ShmFormat> {
+    let mut formats = Vec::new();
+    if bgra_readback {
+        formats.extend([ShmFormat::Argb8888, ShmFormat::Xrgb8888]);
+    }
+    formats.extend([ShmFormat::Abgr8888, ShmFormat::Xbgr8888]);
+    formats
+}
+
+fn supports_bgra_readback(renderer: &mut GlowRenderer) -> bool {
+    struct BgraReadback(bool);
+
+    if let Some(cached) = renderer.egl_context().user_data().get::<BgraReadback>() {
+        return cached.0;
+    }
+
+    // Texture import support alone does not guarantee BGRA framebuffer readback.
+    let mut probe = || -> Result<(), GlesError> {
+        let size = Size::from((1, 1));
+        let mut buffer: GlesRenderbuffer = renderer.create_buffer(Fourcc::Argb8888, size)?;
+        let target = renderer.bind(&mut buffer)?;
+        let mapping =
+            renderer.copy_framebuffer(&target, Rectangle::from_size(size), Fourcc::Argb8888)?;
+        renderer.map_texture(&mapping)?;
+        Ok(())
+    };
+    let supported = probe().is_ok();
+    renderer
+        .egl_context()
+        .user_data()
+        .insert_if_missing_threadsafe(|| BgraReadback(supported));
+    supported
+}
+
 /// Formats most screencast consumers handle natively, offered first. WebRTC, for
 /// example, swaps RGBA frames to BGRA on the CPU for every captured frame.
 fn is_preferred_capture_format(code: Fourcc) -> bool {
     matches!(code, Fourcc::Argb8888 | Fourcc::Xrgb8888)
+}
+
+#[cfg(test)]
+mod test {
+    use super::{ShmFormat, shm_formats};
+
+    #[test]
+    fn bgra_ordered_shm_formats_are_offered_first() {
+        assert_eq!(
+            shm_formats(true),
+            [
+                ShmFormat::Argb8888,
+                ShmFormat::Xrgb8888,
+                ShmFormat::Abgr8888,
+                ShmFormat::Xbgr8888,
+            ]
+        );
+    }
+
+    #[test]
+    fn bgra_ordered_shm_formats_need_bgra_readback() {
+        assert_eq!(
+            shm_formats(false),
+            [ShmFormat::Abgr8888, ShmFormat::Xbgr8888]
+        );
+    }
 }
