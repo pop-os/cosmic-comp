@@ -2917,7 +2917,7 @@ impl State {
                             )
                             .is_some()
                         {
-                            // Override-redirect popups take their own grab through XWayland. If the pointer
+                            // Override-redirect windows take their own grab through XWayland. If the pointer
                             // is over one, stop the search here.
                             return ControlFlow::Break(Ok(None));
                         }
