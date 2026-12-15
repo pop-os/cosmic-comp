@@ -5192,7 +5192,15 @@ impl Shell {
             // Must be set before `unmap_surface()`.
             // `Workspace::unmap_surface` may call intermediate `configure()` internally, which would send
             // a configure event without the fullscreen state, causing clients like Chromium to cancel the transition.
-            mapped.set_fullscreen(true);
+            if let Some(stack) = mapped.stack_ref()
+                && stack.len() > 1
+            {
+                // apply the fullscreen flag only to the window being fullscreened, not the whole stack
+                let window = stack.surfaces().find(|s| s == surface)?;
+                window.set_fullscreen(true);
+            } else {
+                mapped.set_fullscreen(true);
+            }
 
             let from = workspace.element_geometry(&mapped).unwrap();
             let (surface, state) = workspace.unmap_surface(surface).unwrap();
