@@ -3368,11 +3368,14 @@ impl Shell {
             && self
                 .workspaces
                 .get(from_idx, &from_output)
-                .is_some_and(|w| w.len() == 1)
-            && self
-                .workspaces
-                .get(to_idx, to_output)
-                .is_some_and(|w| w.is_empty())
+                .zip(self.workspaces.get(to_idx, to_output))
+                .is_some_and(|(from_ws, to_ws)| {
+                    should_reject_move_to_trailing_empty(
+                        from_ws.len(),
+                        from_ws.pinned,
+                        to_ws.is_empty(),
+                    )
+                })
         {
             return Err(InvalidWorkspaceIndex);
         }
@@ -5458,4 +5461,25 @@ pub fn check_grab_preconditions(
     }
 
     Some(start_data)
+}
+
+fn should_reject_move_to_trailing_empty(
+    from_len: usize,
+    from_pinned: bool,
+    to_is_empty: bool,
+) -> bool {
+    from_len == 1 && !from_pinned && to_is_empty
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_reject_move_to_trailing_empty;
+
+    #[test]
+    fn move_to_trailing_empty_allows_pinned_workspace() {
+        assert!(should_reject_move_to_trailing_empty(1, false, true));
+        assert!(!should_reject_move_to_trailing_empty(1, true, true));
+        assert!(!should_reject_move_to_trailing_empty(2, false, true));
+        assert!(!should_reject_move_to_trailing_empty(1, false, false));
+    }
 }
