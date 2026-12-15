@@ -122,6 +122,7 @@ pub struct CosmicStackInternal {
     scroll_to_focus: bool,
     // Child window with keyboard focus
     previous_keyboard: Option<WeakCosmicSurface>,
+    active_modifiers: ModifiersState,
     pointer_entered: Option<Focus>,
     touch_serial: u32,
     tablet_serial: u32,
@@ -161,6 +162,13 @@ impl CosmicStackInternal {
                 seat,
                 data,
                 Vec::new(), /* TODO */
+                serial,
+            );
+            KeyboardTarget::modifiers(
+                &self.windows[self.active],
+                seat,
+                data,
+                self.active_modifiers,
                 serial,
             );
             self.previous_keyboard = Some(self.windows[self.active].downgrade());
@@ -204,6 +212,7 @@ impl CosmicStack {
                 previous_index: None,
                 scroll_to_focus: false,
                 previous_keyboard: None,
+                active_modifiers: ModifiersState::default(),
                 pointer_entered: None,
                 touch_serial: 0,
                 tablet_serial: 0,
@@ -1498,6 +1507,7 @@ impl KeyboardTarget<State> for CosmicStack {
             if !p.group_focused {
                 KeyboardTarget::modifiers(&p.windows[p.active], seat, data, modifiers, serial)
             }
+            p.active_modifiers = modifiers;
         })
     }
 }
