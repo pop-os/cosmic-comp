@@ -421,6 +421,27 @@ fn update_focus_state(
     serial: Option<Serial>,
     should_update_cursor: bool,
 ) {
+    let lock_target;
+    let target = if state.common.shell.read().session_lock.is_some()
+        && target.is_some_and(|target| !focusable_while_locked(target))
+    {
+        if seat
+            .get_keyboard()
+            .and_then(|keyboard| keyboard.current_focus())
+            .is_some_and(|focus| focus.alive() && focusable_while_locked(&focus))
+        {
+            return;
+        }
+        lock_target = update_focus_target(
+            &state.common.shell.read(),
+            seat,
+            &seat.focused_or_active_output(),
+        );
+        lock_target.as_ref()
+    } else {
+        target
+    };
+
     // update keyboard focus
     if let Some(keyboard) = seat.get_keyboard() {
         // remove constraint when target changed
@@ -726,6 +747,17 @@ impl Common {
     }
 }
 
+fn focusable_while_locked(target: &KeyboardFocusTarget) -> bool {
+    match target {
+        KeyboardFocusTarget::LockSurface(_) => true,
+        KeyboardFocusTarget::LayerSurface(layer) => layer_show_on_lock(layer.wl_surface()),
+        KeyboardFocusTarget::Popup(popup) => {
+            find_popup_root_surface(popup).is_ok_and(|root| layer_show_on_lock(&root))
+        }
+        _ => false,
+    }
+}
+
 fn focus_target_is_valid(
     shell: &mut Shell,
     seat: &Seat<State>,
@@ -734,14 +766,7 @@ fn focus_target_is_valid(
 ) -> bool {
     // If a session lock is active, only lock surfaces and lock layers can be focused
     if shell.session_lock.is_some() {
-        if let KeyboardFocusTarget::LayerSurface(layer) = &target {
-            return layer_show_on_lock(layer.wl_surface());
-        } else if let KeyboardFocusTarget::Popup(popup) = &target
-            && let Ok(root) = find_popup_root_surface(popup)
-        {
-            return layer_show_on_lock(&root);
-        }
-        return matches!(target, KeyboardFocusTarget::LockSurface(_));
+        return focusable_while_locked(&target);
     }
 
     // If an exclusive layer shell surface exists (on any output), only exclusive
