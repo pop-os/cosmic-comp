@@ -171,6 +171,10 @@ impl OverviewMode {
         }
     }
 
+    pub fn floating_alpha(&self) -> f32 {
+        1.0 - 0.4 * self.alpha().unwrap_or(0.0)
+    }
+
     pub fn is_active(&self) -> bool {
         matches!(self, OverviewMode::Started(_, _) | OverviewMode::Active(_))
     }

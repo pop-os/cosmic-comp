@@ -5,7 +5,7 @@ use crate::wayland::handlers::xdg_activation::ActivationContext;
 use crate::{
     backend::render::{BackdropShader, element::AsGlowRenderer},
     shell::{
-        ANIMATION_DURATION, OverviewMode, SeatMoveGrabState,
+        OverviewMode, SeatMoveGrabState,
         layout::{
             floating::{FloatingLayout, TiledCorners},
             tiling::TilingLayout,
@@ -1752,23 +1752,7 @@ impl Workspace {
                 .all(|f| !f.alive() || f.ended_at.is_some())
         {
             // floating surfaces
-            let alpha = match &overview.0 {
-                OverviewMode::Started(_, started) => {
-                    (1.0 - (Instant::now().duration_since(*started).as_millis()
-                        / ANIMATION_DURATION.as_millis()) as f32)
-                        .max(0.0)
-                        * 0.4
-                        + 0.6
-                }
-                OverviewMode::Ended(_, ended) => {
-                    ((Instant::now().duration_since(*ended).as_millis()
-                        / ANIMATION_DURATION.as_millis()) as f32)
-                        * 0.4
-                        + 0.6
-                }
-                OverviewMode::Active(_) => 0.6,
-                OverviewMode::None => 1.0,
-            };
+            let alpha = overview.0.floating_alpha();
 
             self.floating_layer.render(
                 renderer,
@@ -1943,23 +1927,7 @@ impl Workspace {
                 .all(|f| !f.alive() || f.ended_at.is_some())
         {
             // floating surfaces
-            let alpha = match &overview.0 {
-                OverviewMode::Started(_, started) => {
-                    (1.0 - (Instant::now().duration_since(*started).as_millis()
-                        / ANIMATION_DURATION.as_millis()) as f32)
-                        .max(0.0)
-                        * 0.4
-                        + 0.6
-                }
-                OverviewMode::Ended(_, ended) => {
-                    ((Instant::now().duration_since(*ended).as_millis()
-                        / ANIMATION_DURATION.as_millis()) as f32)
-                        * 0.4
-                        + 0.6
-                }
-                OverviewMode::Active(_) => 0.6,
-                OverviewMode::None => 1.0,
-            };
+            let alpha = overview.0.floating_alpha();
 
             self.floating_layer
                 .render_popups(renderer, alpha, scanout_node, &mut |elem| push(elem.into()));
