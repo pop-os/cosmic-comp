@@ -46,6 +46,7 @@ use smithay::{
     utils::{Clock, DevPath, Monotonic, Size},
     wayland::{
         dmabuf::{DmabufFeedbackBuilder, DmabufGlobal},
+        drm_lease::DrmLeaseState,
         drm_syncobj::{DrmSyncobjState, supports_syncobj_eventfd},
         relative_pointer::RelativePointerManagerState,
     },
@@ -74,6 +75,7 @@ use super::render::{CLEAR_COLOR, CursorMode, output_elements};
 #[derive(Debug)]
 pub struct KmsState {
     pub drm_devices: IndexMap<DrmNode, Device>,
+    pub removed_leasing_globals: HashMap<DrmNode, DrmLeaseState>,
     pub input_devices: HashMap<String, input::Device>,
     pub primary_node: Arc<RwLock<Option<DrmNode>>>,
     // Mesa llvmpipe renderer, if supported and there are no render nodes
@@ -133,6 +135,7 @@ pub fn init_backend(
     // finish backend initialization
     state.backend = BackendData::Kms(KmsState {
         drm_devices: IndexMap::new(),
+        removed_leasing_globals: HashMap::new(),
         input_devices: HashMap::new(),
         primary_node: Arc::new(RwLock::new(None)),
         software_renderer: None,

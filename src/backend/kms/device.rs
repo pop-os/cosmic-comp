@@ -602,6 +602,12 @@ impl State {
         let device_fd = if let Some(mut device) = backend.drm_devices.shift_remove(&drm_node) {
             if let Some(mut leasing_global) = device.inner.leasing_global.take() {
                 leasing_global.disable_global::<State>();
+                for (connector, _) in &device.inner.leased_connectors {
+                    leasing_global.withdraw_connector(*connector);
+                }
+                backend
+                    .removed_leasing_globals
+                    .insert(drm_node, leasing_global);
             }
             for (_, surface) in device.inner.surfaces.drain() {
                 outputs_removed.push(surface.output.clone());

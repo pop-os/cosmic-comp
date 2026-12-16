@@ -10,15 +10,15 @@ use smithay::{
 
 impl DrmLeaseHandler for State {
     fn drm_lease_state(&mut self, node: DrmNode) -> &mut DrmLeaseState {
-        self.backend
-            .kms()
+        let kms = self.backend.kms();
+        match kms
             .drm_devices
             .get_mut(&node)
-            .unwrap()
-            .inner
-            .leasing_global
-            .as_mut()
-            .unwrap()
+            .and_then(|device| device.inner.leasing_global.as_mut())
+        {
+            Some(leasing_global) => leasing_global,
+            None => kms.removed_leasing_globals.get_mut(&node).unwrap(),
+        }
     }
 
     fn lease_request(
