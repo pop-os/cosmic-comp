@@ -509,6 +509,15 @@ impl CosmicStack {
         self.0.with_program(|p| p.windows.clone().into_iter())
     }
 
+    pub fn set_fullscreen<S>(&self, window: &S, fullscreen: bool)
+    where
+        CosmicSurface: PartialEq<S>,
+    {
+        if let Some(window) = self.surfaces().find(|s| s == window) {
+            window.set_fullscreen(fullscreen);
+        }
+    }
+
     pub fn focus_under(
         &self,
         mut relative_pos: Point<f64, Logical>,
