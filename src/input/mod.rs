@@ -2005,6 +2005,10 @@ impl State {
                     }
                 }
             }
+            // smithay's seat handlers have no corresponding TabletTarget yet.
+            InputEvent::TabletPadButton { .. }
+            | InputEvent::TabletPadRing { .. }
+            | InputEvent::TabletPadStrip { .. } => {}
             InputEvent::Special(_) => {}
             #[allow(unused_variables)]
             InputEvent::SwitchToggle { event } => {

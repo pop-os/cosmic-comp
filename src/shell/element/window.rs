@@ -991,6 +991,16 @@ impl KeyboardTarget<State> for CosmicWindow {
         self.0
             .with_program(|p| KeyboardTarget::key(&p.window, seat, data, key, state, serial, time))
     }
+    fn key_repeat(
+        &self,
+        _seat: &Seat<State>,
+        _data: &mut State,
+        _key: KeysymHandle<'_>,
+        _serial: Serial,
+        _time: InputTime,
+    ) {
+    }
+
     fn modifiers(
         &self,
         seat: &Seat<State>,

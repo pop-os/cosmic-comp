@@ -92,6 +92,16 @@ impl KeyboardGrab<State> for SwapWindowGrab {
         );
     }
 
+    fn input_repeat(
+        &mut self,
+        _data: &mut State,
+        _handle: &mut KeyboardInnerHandle<'_, State>,
+        _keycode: Keycode,
+        _serial: Serial,
+        _time: InputTime,
+    ) {
+    }
+
     fn set_focus(
         &mut self,
         data: &mut State,

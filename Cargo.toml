@@ -87,7 +87,7 @@ clap_lex = "1.0"
 parking_lot = "0.12.5"
 cosmic-login1-zbus = { git = "https://github.com/pop-os/dbus-settings-bindings", optional = true }
 futures-util = "0.3.32"
-glam = { version = "0.33", default-features = false, features = ["std"] }
+glam = { version = "0.34", default-features = false, features = ["std"] }
 smallvec = "1.15.2"
 
 [dependencies.id_tree]
@@ -146,5 +146,5 @@ inherits = "release"
 lto = "fat"
 
 [patch.crates-io]
-smithay = { git = "https://github.com/smithay/smithay.git", rev = "840be4e" }
-smithay-egui = { git = "https://github.com/Smithay/smithay-egui.git", rev = "6511552" }
+smithay = { git = "https://github.com/smithay/smithay.git", rev = "f978275" }
+smithay-egui = { git = "https://github.com/Smithay/smithay-egui.git", rev = "6e541f8" }
