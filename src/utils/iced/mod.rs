@@ -940,6 +940,16 @@ impl<P: Program + Send + 'static> KeyboardTarget<crate::state::State> for IcedEl
         // TODO convert keys
     }
 
+    fn key_repeat(
+        &self,
+        _seat: &Seat<crate::state::State>,
+        _data: &mut crate::state::State,
+        _key: KeysymHandle<'_>,
+        _serial: Serial,
+        _time: InputTime,
+    ) {
+    }
+
     fn modifiers(
         &self,
         _seat: &Seat<crate::state::State>,

@@ -1028,6 +1028,15 @@ impl KeyboardTarget<State> for CosmicMapped {
             _ => {}
         }
     }
+    fn key_repeat(
+        &self,
+        _seat: &Seat<State>,
+        _data: &mut State,
+        _key: KeysymHandle<'_>,
+        _serial: Serial,
+        _time: InputTime,
+    ) {
+    }
     fn modifiers(
         &self,
         seat: &Seat<State>,
