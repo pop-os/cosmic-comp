@@ -236,14 +236,35 @@ pub struct GestureConfig {
     pub swipe_right: GestureAction,
 }
 
+/// Finger travel (libinput units) for a complete workspace swipe; what COSMIC has always used.
+pub const DEFAULT_SWIPE_DISTANCE: f64 = 150.0;
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct TouchpadGestures {
     pub three_finger: GestureConfig,
     pub four_finger: GestureConfig,
+    /// Finger travel for a complete workspace swipe. Larger = the workspace follows the
+    /// fingers over a longer distance. `None` = [`DEFAULT_SWIPE_DISTANCE`].
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub swipe_distance: Option<f64>,
 }
 
 impl TouchpadGestures {
-    pub fn default_for_layout(layout: crate::workspace::WorkspaceLayout) -> Self {
+    pub fn swipe_distance(&self) -> f64 {
+        self.swipe_distance
+            .filter(|d| d.is_finite())
+            .map_or(DEFAULT_SWIPE_DISTANCE, |d| d.clamp(50.0, 2000.0))
+    }
+
+    /// The gestures COSMIC uses when none are configured. Mappings are literal (the action
+    /// is what happens), so the workspace directions depend on natural scrolling, exactly
+    /// as the built-in four-finger gesture always behaved.
+    pub fn default_for_layout(
+        layout: crate::workspace::WorkspaceLayout,
+        natural_scroll: bool,
+    ) -> Self {
+        use GestureAction::{NextWorkspace as Next, PrevWorkspace as Prev};
+        let (left_or_up, right_or_down) = if natural_scroll { (Next, Prev) } else { (Prev, Next) };
         Self {
             three_finger: GestureConfig {
                 swipe_up: GestureAction::AppLibrary,
@@ -255,16 +276,17 @@ impl TouchpadGestures {
                 crate::workspace::WorkspaceLayout::Horizontal => GestureConfig {
                     swipe_up: GestureAction::AppLibrary,
                     swipe_down: GestureAction::WorkspaceOverview,
-                    swipe_left: GestureAction::NextWorkspace,
-                    swipe_right: GestureAction::PrevWorkspace,
+                    swipe_left: left_or_up,
+                    swipe_right: right_or_down,
                 },
                 crate::workspace::WorkspaceLayout::Vertical => GestureConfig {
-                    swipe_up: GestureAction::PrevWorkspace,
-                    swipe_down: GestureAction::NextWorkspace,
+                    swipe_up: left_or_up,
+                    swipe_down: right_or_down,
                     swipe_left: GestureAction::AppLibrary,
                     swipe_right: GestureAction::WorkspaceOverview,
                 },
             },
+            swipe_distance: None,
         }
     }
 }

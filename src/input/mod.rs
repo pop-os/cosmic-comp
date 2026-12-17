@@ -39,7 +39,7 @@ use calloop::{
     RegistrationToken,
     timer::{TimeoutAction, Timer},
 };
-use cosmic_comp_config::{NumlockState, workspace::WorkspaceLayout, input::{GestureAction, TouchpadGestures}};
+use cosmic_comp_config::{NumlockState, workspace::WorkspaceLayout, input::{GestureAction, TouchpadGestures, DEFAULT_SWIPE_DISTANCE}};
 use cosmic_settings_config::shortcuts;
 use cosmic_settings_config::shortcuts::action::{Direction, ResizeDirection};
 #[cfg(feature = "logind")]
@@ -1253,76 +1253,68 @@ impl State {
                                 .unwrap_or_else(|| {
                                     TouchpadGestures::default_for_layout(
                                         self.common.config.cosmic_conf.workspaces.workspace_layout,
+                                        natural_scroll,
                                     )
                                 });
 
-                            let action = match gesture_state.fingers {
-                                3 => match gesture_state.direction {
-                                    Some(Direction::Up) => Some(&gestures.three_finger.swipe_up),
-                                    Some(Direction::Down) => Some(&gestures.three_finger.swipe_down),
-                                    Some(Direction::Left) => Some(&gestures.three_finger.swipe_left),
-                                    Some(Direction::Right) => Some(&gestures.three_finger.swipe_right),
-                                    None => None,
-                                },
-                                4 => match gesture_state.direction {
-                                    Some(Direction::Up) => Some(&gestures.four_finger.swipe_up),
-                                    Some(Direction::Down) => Some(&gestures.four_finger.swipe_down),
-                                    Some(Direction::Left) => Some(&gestures.four_finger.swipe_left),
-                                    Some(Direction::Right) => Some(&gestures.four_finger.swipe_right),
-                                    None => None,
-                                },
+                            let finger_config = match gesture_state.fingers {
+                                3 => Some(&gestures.three_finger),
+                                4 => Some(&gestures.four_finger),
                                 _ => None,
                             };
+                            let lookup = |direction: Direction| {
+                                finger_config.map(|c| match direction {
+                                    Direction::Up => &c.swipe_up,
+                                    Direction::Down => &c.swipe_down,
+                                    Direction::Left => &c.swipe_left,
+                                    Direction::Right => &c.swipe_right,
+                                })
+                            };
+                            let opposite = |direction: Direction| match direction {
+                                Direction::Up => Direction::Down,
+                                Direction::Down => Direction::Up,
+                                Direction::Left => Direction::Right,
+                                Direction::Right => Direction::Left,
+                            };
 
+                            let output = seat.active_output();
+                            let overview_open = workspace_overview_is_open(&output);
+                            let library_open = app_library_is_open(&output);
+                            let direction = gesture_state.direction;
+                            let action = direction.and_then(&lookup);
+                            // Swiping the opposite way of the gesture that opens the
+                            // overview / App Library closes it again (like macOS).
+                            let reverse = direction.map(opposite).and_then(&lookup);
+
+                            // Mappings are literal: the configured action is what happens,
+                            // whatever the natural-scrolling setting (defaults account for it).
                             activate_action = match action {
-                                Some(GestureAction::PrevWorkspace) => {
-                                    if natural_scroll {
-                                        Some(SwipeAction::NextWorkspace)
-                                    } else {
-                                        Some(SwipeAction::PrevWorkspace)
-                                    }
+                                Some(GestureAction::PrevWorkspace) if !overview_open => {
+                                    Some(SwipeAction::PrevWorkspace)
                                 }
-                                Some(GestureAction::NextWorkspace) => {
-                                    if natural_scroll {
-                                        Some(SwipeAction::PrevWorkspace)
-                                    } else {
-                                        Some(SwipeAction::NextWorkspace)
-                                    }
+                                Some(GestureAction::NextWorkspace) if !overview_open => {
+                                    Some(SwipeAction::NextWorkspace)
                                 }
-                                Some(GestureAction::AppLibrary) => {
-                                    if !app_library_is_open(&seat.active_output()) {
-                                        Some(SwipeAction::AppLibrary)
-                                    } else {
-                                        None
-                                    }
-                                }
+                                // Both of these commands toggle, so they also close.
                                 Some(GestureAction::WorkspaceOverview) => {
-                                    let is_open = workspace_overview_is_open(&seat.active_output());
-                                    match gesture_state.direction {
-                                        Some(Direction::Up) | Some(Direction::Left) => {
-                                            if !is_open {
-                                                Some(SwipeAction::WorkspaceOverview)
-                                            } else {
-                                                None
-                                            }
-                                        }
-                                        Some(Direction::Down) | Some(Direction::Right) => {
-                                            if is_open {
-                                                Some(SwipeAction::WorkspaceOverview)
-                                            } else {
-                                                None
-                                            }
-                                        }
-                                        _ => None,
-                                    }
+                                    Some(SwipeAction::WorkspaceOverview)
                                 }
+                                Some(GestureAction::AppLibrary) => Some(SwipeAction::AppLibrary),
                                 Some(GestureAction::WindowSwitcher) => {
                                     Some(SwipeAction::WindowSwitcher)
                                 }
                                 Some(GestureAction::WindowSwitcherPrevious) => {
                                     Some(SwipeAction::WindowSwitcherPrevious)
                                 }
-                                _ => None,
+                                _ => match reverse {
+                                    Some(GestureAction::WorkspaceOverview) if overview_open => {
+                                        Some(SwipeAction::WorkspaceOverview)
+                                    }
+                                    Some(GestureAction::AppLibrary) if library_open => {
+                                        Some(SwipeAction::AppLibrary)
+                                    }
+                                    _ => None,
+                                },
                             };
 
                             gesture_state.action = activate_action;
@@ -1331,9 +1323,18 @@ impl State {
                         match gesture_state.action {
                             Some(x @ SwipeAction::NextWorkspace)
                             | Some(x @ SwipeAction::PrevWorkspace) => {
+                                // A swipe of `swipe_distance` completes the transition.
+                                let distance = self
+                                    .common
+                                    .config
+                                    .cosmic_conf
+                                    .input_touchpad
+                                    .gestures
+                                    .as_ref()
+                                    .map_or(DEFAULT_SWIPE_DISTANCE, |g| g.swipe_distance());
                                 self.common.shell.write().update_workspace_delta(
                                     &seat.active_output(),
-                                    gesture_state.delta,
+                                    gesture_state.delta * DEFAULT_SWIPE_DISTANCE / distance,
                                     matches!(x, SwipeAction::NextWorkspace),
                                 )
                             }
