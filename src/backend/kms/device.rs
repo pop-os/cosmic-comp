@@ -21,14 +21,17 @@ use smithay::{
             gbm::{GbmAllocator, GbmDevice},
         },
         drm::{
-            DrmDevice, DrmDeviceFd, DrmEvent, DrmNode, NodeType,
+            CreateDrmNodeError, DrmDevice, DrmDeviceFd, DrmError, DrmEvent, DrmNode, NodeType,
             compositor::{FrameError, FrameFlags},
             exporter::gbm::GbmFramebufferExporter,
             output::{DrmOutputManager, LockedDrmOutputManager},
         },
-        egl::{EGLContext, EGLDevice, EGLDisplay, context::ContextPriority},
+        egl::{EGLContext, EGLDevice, EGLDisplay, Error as EGLError, context::ContextPriority},
         renderer::glow::GlowRenderer,
-        session::{Session, libseat::LibSeatSession},
+        session::{
+            Session,
+            libseat::{Error as LibSeatError, LibSeatSession},
+        },
     },
     desktop::utils::OutputPresentationFeedback,
     output::{Mode as OutputMode, Output, PhysicalProperties, Scale, Subpixel},
@@ -39,7 +42,7 @@ use smithay::{
         rustix::fs::{Dev as dev_t, OFlags},
         wayland_server::DisplayHandle,
     },
-    utils::{Clock, DevPath, DeviceFd, Monotonic, Point, Transform},
+    utils::{Clock, DeviceFd, Monotonic, Point, Transform},
     wayland::{
         drm_lease::{DrmLease, DrmLeaseState},
         drm_syncobj::supports_syncobj_eventfd,
@@ -53,6 +56,7 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
     fmt,
+    mem::ManuallyDrop,
     os::fd::OwnedFd,
     path::Path,
     sync::{Arc, RwLock, atomic::AtomicBool, mpsc::Receiver},
@@ -116,7 +120,16 @@ struct OldDeviceState {
 #[derive(Debug)]
 pub struct LockedDevice<'a> {
     pub inner: &'a mut InnerDevice,
-    pub drm: LockedGbmDrmOutputManager<'a>,
+    pub drm: ManuallyDrop<LockedGbmDrmOutputManager<'a>>,
+}
+
+impl Drop for LockedDevice<'_> {
+    fn drop(&mut self) {
+        unsafe { ManuallyDrop::drop(&mut self.drm) };
+        for surface in self.inner.surfaces.values() {
+            surface.unpause();
+        }
+    }
 }
 
 pub struct InnerDevice {
@@ -153,30 +166,10 @@ impl fmt::Debug for InnerDevice {
     }
 }
 
-pub fn init_egl(gbm: &GbmDevice<DrmDeviceFd>) -> Result<EGLInternals> {
-    let path = gbm.dev_path();
-
-    let display = unsafe { EGLDisplay::new(gbm.clone()) }.with_context(|| {
-        format!(
-            "Failed to create EGLDisplay for device: {:?}",
-            path.as_deref().map(Path::display)
-        )
-    })?;
-    let device = EGLDevice::device_for_display(&display).with_context(|| {
-        format!(
-            "Unable to find matching egl device for {:?}",
-            path.as_deref().map(Path::display)
-        )
-    })?;
-
-    let context =
-        EGLContext::new_with_priority(&display, ContextPriority::High).with_context(|| {
-            format!(
-                "Failed to create EGLContext for device {:?}:{:?}",
-                device,
-                path.as_deref().map(Path::display),
-            )
-        })?;
+pub fn init_egl(gbm: &GbmDevice<DrmDeviceFd>) -> Result<EGLInternals, EGLError> {
+    let display = unsafe { EGLDisplay::new(gbm.clone()) }?;
+    let device = EGLDevice::device_for_display(&display)?;
+    let context = EGLContext::new_with_priority(&display, ContextPriority::High)?;
 
     Ok(EGLInternals {
         display,
@@ -678,6 +671,25 @@ pub struct OutputChanges {
     pub removed: Vec<connector::Handle>,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum DeviceError {
+    #[error("Failed to open device node")]
+    IO(#[source] rustix::io::Errno),
+    #[error(transparent)]
+    Seat(LibSeatError),
+    #[error(transparent)]
+    Node(CreateDrmNodeError),
+    #[error(transparent)]
+    Drm(DrmError),
+    #[error("Failed to open gbm device")]
+    Gbm(#[source] std::io::Error),
+    #[error("Failed to add node to event loop")]
+    EventLoop(#[source] calloop::Error),
+    #[error("Failed to initialize graphics context for device")]
+    #[allow(clippy::upper_case_acronyms)]
+    EGL(EGLError),
+}
+
 impl Device {
     fn new(
         dev: dev_t,
@@ -686,29 +698,26 @@ impl Device {
         common: &mut Common,
         dh: &DisplayHandle,
         reuse: Option<ReusableDevice>,
-    ) -> Result<Self> {
+    ) -> Result<Self, DeviceError> {
         let path = path.as_ref();
-        let fd = DrmDeviceFd::new(DeviceFd::from(
-            session
-                .open(
-                    path,
-                    OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK,
-                )
-                .with_context(|| {
-                    format!(
-                        "Failed to obtain file descriptor for drm device: {}",
-                        path.display()
-                    )
-                })?,
-        ));
-        let (drm, notifier) = DrmDevice::new(fd.clone(), false)
-            .with_context(|| format!("Failed to initialize drm device for: {}", path.display()))?;
-        let dev_node = DrmNode::from_dev_id(dev)?;
+        let fd = session
+            .open(
+                path,
+                OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK,
+            )
+            .map(DeviceFd::from)
+            .map(DrmDeviceFd::new)
+            .map_err(|err| match err {
+                LibSeatError::FailedToOpenDevice(errno) => DeviceError::IO(errno),
+                err => DeviceError::Seat(err),
+            })?;
 
-        let gbm = GbmDevice::new(fd)
-            .with_context(|| format!("Failed to initialize GBM device for {}", path.display()))?;
+        let (drm, notifier) = DrmDevice::new(fd.clone(), false).map_err(DeviceError::Drm)?;
+        let dev_node = DrmNode::from_dev_id(dev).map_err(DeviceError::Node)?;
+
+        let gbm = GbmDevice::new(fd).map_err(DeviceError::Gbm)?;
         let (render_node, render_formats, texture_formats, is_software) = {
-            let egl = init_egl(&gbm)?;
+            let egl = init_egl(&gbm).map_err(DeviceError::EGL)?;
 
             let render_node = egl
                 .device
@@ -744,7 +753,7 @@ impl Device {
                     }
                 },
             )
-            .with_context(|| format!("Failed to add drm device to event loop: {}", dev))?;
+            .map_err(|err| DeviceError::EventLoop(err.error))?;
 
         let ReusableDevice {
             leasing_global,
@@ -858,9 +867,12 @@ impl Device {
     }
 
     pub fn lock(&mut self) -> LockedDevice<'_> {
+        for surface in self.inner.surfaces.values() {
+            surface.pause();
+        }
         LockedDevice {
             inner: &mut self.inner,
-            drm: self.drm.lock(),
+            drm: ManuallyDrop::new(self.drm.lock()),
         }
     }
 
@@ -905,31 +917,41 @@ impl LockedDevice<'_> {
                 .surfaces
                 .iter()
                 .filter(|(_, s)| s.is_active())
-                .map(|(crtc, surface)| (*crtc, surface.output.clone()))
+                .map(|(crtc, surface)| (*crtc, (surface.output.clone(), surface.get_dpms())))
                 .collect::<HashMap<_, _>>();
 
             for (crtc, compositor) in self.drm.compositors().iter() {
-                let elements = match output_map.get(crtc) {
-                    Some(output) => output_elements(
-                        Some(&self.inner.render_node),
-                        renderer,
-                        shell,
-                        now,
-                        output,
-                        CursorMode::All,
-                        None,
-                        None,
-                    )
-                    .with_context(|| "Failed to render outputs")?,
-                    None => Vec::new(),
+                let (elements, dpms) = match output_map.get(crtc) {
+                    Some((output, dpms)) => (
+                        output_elements(
+                            Some(&self.inner.render_node),
+                            renderer,
+                            shell,
+                            now,
+                            output,
+                            CursorMode::All,
+                            None,
+                            None,
+                        )
+                        .with_context(|| "Failed to render outputs")?,
+                        *dpms,
+                    ),
+                    None => (Vec::new(), true),
                 };
 
-                let mut compositor = compositor.lock().unwrap();
-                compositor.render_frame(renderer, &elements, CLEAR_COLOR, FrameFlags::empty())?;
-                if let Err(err) = compositor.commit_frame()
-                    && !matches!(err, FrameError::EmptyFrame)
-                {
-                    return Err(err.into());
+                if dpms {
+                    let mut compositor = compositor.lock().unwrap();
+                    compositor.render_frame(
+                        renderer,
+                        &elements,
+                        CLEAR_COLOR,
+                        FrameFlags::empty(),
+                    )?;
+                    if let Err(err) = compositor.commit_frame()
+                        && !matches!(err, FrameError::EmptyFrame)
+                    {
+                        return Err(err.into());
+                    }
                 }
             }
         }
@@ -1183,7 +1205,7 @@ impl InnerDevice {
                     EGLContext::new_shared_with_priority(
                         &egl.display,
                         &egl.context,
-                        ContextPriority::High,
+                        ContextPriority::RealTime,
                     )
                     .context("Failed to create shared EGL context")?,
                 );

@@ -87,9 +87,17 @@ impl XdgActivationHandler for State {
         // If the client provides a bad serial, it should be fixed.
 
         let keyboard = seat.get_keyboard().unwrap();
+        let pointer = seat.get_pointer().unwrap();
+        let touch = seat.get_touch().unwrap();
         let valid = keyboard
             .last_enter()
-            .is_some_and(|last_enter| serial.is_no_older_than(&last_enter));
+            .is_some_and(|last_enter| serial.is_no_older_than(&last_enter))
+            || pointer
+                .last_enter()
+                .is_some_and(|last_enter| serial.is_no_older_than(&last_enter))
+            || touch
+                .last_down()
+                .is_some_and(|last_down| serial.is_no_older_than(&last_down));
 
         if valid {
             let output = seat.active_output();

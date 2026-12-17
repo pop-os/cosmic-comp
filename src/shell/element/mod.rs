@@ -358,15 +358,19 @@ impl CosmicMapped {
         window.is_tiled(pending)
     }
 
-    pub fn set_fullscreen(&self, fullscreen: bool) {
-        for window in match &self.element {
-            CosmicMappedInternal::Stack(s) => {
-                Box::new(s.surfaces()) as Box<dyn Iterator<Item = CosmicSurface>>
+    pub fn set_fullscreen<S>(&self, window: &S, fullscreen: bool)
+    where
+        CosmicSurface: PartialEq<S>,
+    {
+        match &self.element {
+            CosmicMappedInternal::Stack(s) => s.set_fullscreen(window, fullscreen),
+            CosmicMappedInternal::Window(w) => {
+                let surface = w.surface();
+                if &surface == window {
+                    surface.set_fullscreen(fullscreen);
+                }
             }
-            CosmicMappedInternal::Window(w) => Box::new(std::iter::once(w.surface())),
             _ => unreachable!(),
-        } {
-            window.set_fullscreen(fullscreen);
         }
     }
 
@@ -1027,6 +1031,15 @@ impl KeyboardTarget<State> for CosmicMapped {
             }
             _ => {}
         }
+    }
+    fn key_repeat(
+        &self,
+        _seat: &Seat<State>,
+        _data: &mut State,
+        _key: KeysymHandle<'_>,
+        _serial: Serial,
+        _time: InputTime,
+    ) {
     }
     fn modifiers(
         &self,

@@ -449,17 +449,14 @@ impl State {
                     }
 
                     std::mem::drop(shell);
-                    ptr.relative_motion(
-                        self,
-                        under.clone(),
-                        &RelativeMotionEvent {
-                            delta: event.delta(),
-                            delta_unaccel: event.delta_unaccel(),
-                            time: event.time(),
-                        },
-                    );
+                    let rel_event = RelativeMotionEvent {
+                        delta: event.delta(),
+                        delta_unaccel: event.delta_unaccel(),
+                        time: event.time(),
+                    };
 
                     if pointer_locked {
+                        ptr.relative_motion(self, under, &rel_event);
                         ptr.frame(self);
                         return;
                     }
@@ -503,6 +500,7 @@ impl State {
                             .is_some_and(|marker| marker.get())
                             && output != current_output
                         {
+                            ptr.relative_motion(self, under, &rel_event);
                             ptr.frame(self);
                             return;
                         }
@@ -684,11 +682,14 @@ impl State {
 
                     drop(shell);
                     if pointer_confined && new_under.is_none() {
+                        ptr.relative_motion(self, under, &rel_event);
                         ptr.frame(self);
                         return;
                     }
 
                     let serial = SERIAL_COUNTER.next_serial();
+                    // Send wl_pointer.motion before relative_motion so Xwayland leaves
+                    // the master pointer in relative valuator mode at the end of the frame.
                     ptr.motion(
                         self,
                         new_under.clone(),
@@ -698,6 +699,7 @@ impl State {
                             time: event.time(),
                         },
                     );
+                    ptr.relative_motion(self, new_under.clone(), &rel_event);
                     ptr.frame(self);
 
                     // If pointer is now in a constraint region and window is in focused, activate it
@@ -892,25 +894,31 @@ impl State {
 
                 let mut pass_event = !seat.supressed_buttons().remove(&backend_id, button);
                 if event.state() == ButtonState::Pressed {
+                    self.common.pending_click_focus = None;
                     // change the keyboard focus unless the pointer is grabbed
                     // We test for any matching surface type here but always use the root
                     // (in case of a window the toplevel) surface for the focus.
                     // see: https://gitlab.freedesktop.org/wayland/wayland/-/issues/294
                     if !seat.get_pointer().unwrap().is_grabbed() {
                         let output = seat.active_output();
-
                         let global_position =
                             seat.get_pointer().unwrap().current_location().as_global();
                         let under = {
                             let shell = self.common.shell.read();
                             State::element_under(global_position, &output, &shell, &seat)
                         };
+
                         // Grabbing a tiling resize handle (the gap between tiles) must not change keyboard focus
                         let on_resize_fork = matches!(
                             seat.get_pointer().unwrap().current_focus(),
                             Some(PointerFocusTarget::ResizeFork(_))
                         );
                         if let Some(target) = under.filter(|_| !on_resize_fork) {
+                            let redirect = self.common.shell.read().resolve_modal_redirect(&target);
+                            if let Some(dialog) = redirect {
+                                self.common.shell.write().shake_modal_dialog(&dialog);
+                            }
+
                             if let Some(surface) = target.toplevel().map(Cow::into_owned)
                                 && self.source_modifiers(&backend_id, &seat).logo
                                 && !shortcuts_inhibited
@@ -1046,13 +1054,10 @@ impl State {
                                         _ => {}
                                     }
                                 }
+                                Shell::set_focus(self, Some(&target), &seat, Some(serial), false);
+                            } else {
+                                self.common.pending_click_focus = Some(target);
                             }
-
-                            let redirect = self.common.shell.read().resolve_modal_redirect(&target);
-                            if let Some(dialog) = redirect {
-                                self.common.shell.write().shake_modal_dialog(&dialog);
-                            }
-                            Shell::set_focus(self, Some(&target), &seat, Some(serial), false);
                         }
                     }
                 } else {
@@ -1064,6 +1069,19 @@ impl State {
                         shell.set_overview_mode(None, self.common.event_loop_handle.clone());
                     }
                     std::mem::drop(shell);
+
+                    if let Some(pending) = self.common.pending_click_focus.take() {
+                        let output = seat.active_output();
+                        let global_position =
+                            seat.get_pointer().unwrap().current_location().as_global();
+                        let under = {
+                            let shell = self.common.shell.read();
+                            State::element_under(global_position, &output, &shell, &seat)
+                        };
+                        if under.as_ref() == Some(&pending) {
+                            Shell::set_focus(self, Some(&pending), &seat, Some(serial), false);
+                        }
+                    }
                 };
 
                 if pass_event
@@ -1135,7 +1153,10 @@ impl State {
                             }
 
                             if event.source() == AxisSource::Wheel {
-                                percentage *= 5.;
+                                let increment =
+                                    self.common.config.cosmic_conf.accessibility_zoom.increment
+                                        as f64;
+                                percentage *= increment;
                             }
 
                             let change = -(percentage / 100.);
@@ -1203,6 +1224,10 @@ impl State {
                 if let Some(seat) = maybe_seat {
                     self.common.idle_notifier_state.notify_activity(&seat);
                     if event.fingers() >= 3 {
+                    if event.fingers() >= 3
+                        && self.common.shell.read().outputs().next().is_some()
+                        && !workspace_overview_is_open(&seat.active_output())
+                    {
                         self.common.gesture_state = Some(GestureState::new(event.fingers()));
                     } else {
                         let serial = SERIAL_COUNTER.next_serial();
@@ -1236,8 +1261,7 @@ impl State {
                         );
                         // Decide on action if first update
                         if first_update {
-                            let mut natural_scroll = false;
-                            if let Some(scroll_config) =
+                            let natural_scroll = if let Some(scroll_config) =
                                 &self.common.config.cosmic_conf.input_touchpad.scroll_config
                                 && let Some(natural) = scroll_config.natural_scroll
                             {
@@ -1260,6 +1284,53 @@ impl State {
                             let finger_config = match gesture_state.fingers {
                                 3 => Some(&gestures.three_finger),
                                 4 => Some(&gestures.four_finger),
+                                natural
+                            } else {
+                                true
+                            };
+                            activate_action = match gesture_state.fingers {
+                                3 => None, // TODO: 3 finger gestures
+                                4 => {
+                                    if self.common.config.cosmic_conf.workspaces.workspace_layout
+                                        == WorkspaceLayout::Horizontal
+                                    {
+                                        match gesture_state.direction {
+                                            Some(Direction::Left) => {
+                                                if natural_scroll {
+                                                    Some(SwipeAction::NextWorkspace)
+                                                } else {
+                                                    Some(SwipeAction::PrevWorkspace)
+                                                }
+                                            }
+                                            Some(Direction::Right) => {
+                                                if natural_scroll {
+                                                    Some(SwipeAction::PrevWorkspace)
+                                                } else {
+                                                    Some(SwipeAction::NextWorkspace)
+                                                }
+                                            }
+                                            _ => None, // TODO: Other actions
+                                        }
+                                    } else {
+                                        match gesture_state.direction {
+                                            Some(Direction::Up) => {
+                                                if natural_scroll {
+                                                    Some(SwipeAction::NextWorkspace)
+                                                } else {
+                                                    Some(SwipeAction::PrevWorkspace)
+                                                }
+                                            }
+                                            Some(Direction::Down) => {
+                                                if natural_scroll {
+                                                    Some(SwipeAction::PrevWorkspace)
+                                                } else {
+                                                    Some(SwipeAction::NextWorkspace)
+                                                }
+                                            }
+                                            _ => None, // TODO: Other actions
+                                        }
+                                    }
+                                }
                                 _ => None,
                             };
                             let lookup = |direction: Direction| {
@@ -2017,6 +2088,10 @@ impl State {
                     }
                 }
             }
+            // smithay's seat handlers have no corresponding TabletTarget yet.
+            InputEvent::TabletPadButton { .. }
+            | InputEvent::TabletPadRing { .. }
+            | InputEvent::TabletPadStrip { .. } => {}
             InputEvent::Special(_) => {}
             #[allow(unused_variables)]
             InputEvent::SwitchToggle { event } => {
@@ -2303,6 +2378,7 @@ impl State {
         conn: &smithay::reexports::reis::eis::Connection,
         keysym: u32,
         key_state: KeyState,
+        time: InputTime,
     ) {
         use smithay::wayland::input_method::InputMethodSeat;
         use smithay::wayland::text_input::TextInputSeat;
@@ -2379,7 +2455,7 @@ impl State {
         // Otherwise inject the keysym as a keycode tap via a temporary keymap delivered to just
         // the focused client (reaches non-text-input apps: terminals, games, ...). This never
         // touches the seat's own keyboard state.
-        keyboard.inject_text_keysyms(self, &[keysym]);
+        keyboard.inject_text_keysyms(self, &[keysym], time);
     }
 
     /// Determine is key event should be intercepted as a key binding, or forwarded to surface

@@ -59,12 +59,16 @@ pub fn init_backend_auto(
             &mut state.common.seat_state,
             &output,
             &state.common.config,
+            state.common.theme.cosmic().cursor_theme.as_deref(),
             "seat-0".into(),
         );
 
         let keyboard = initial_seat
             .get_keyboard()
             .ok_or_else(|| anyhow!("`shell::create_seat` did not setup keyboard"))?;
+
+        // TODO: Handle wl_seat v10 everywhere
+        keyboard.set_compositor_side_repeat(false);
 
         state
             .common

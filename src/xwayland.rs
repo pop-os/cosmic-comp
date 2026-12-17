@@ -113,11 +113,28 @@ impl State {
             return;
         }
 
+        let ei_socket = match crate::xwayland_ei::bind_socket() {
+            Ok(socket) => Some(socket),
+            Err(err) => {
+                warn!(
+                    ?err,
+                    "Failed to create Xwayland EI socket, X11 input emulation disabled"
+                );
+                None
+            }
+        };
+        let envs = ei_socket.as_ref().map(|(_, path)| {
+            (
+                OsString::from("LIBEI_SOCKET"),
+                path.clone().into_os_string(),
+            )
+        });
+
         let (xwayland, client) = match XWayland::spawn(
             &self.common.display_handle,
             None,
-            std::iter::empty::<(OsString, OsString)>(),
-            ["-enable-ei-portal"],
+            envs,
+            std::iter::empty::<OsString>(),
             true,
             Stdio::null(),
             Stdio::null(),
@@ -134,6 +151,17 @@ impl State {
                 return;
             }
         };
+
+        if let (Some((listener, _)), Some(ei_sender)) =
+            (ei_socket, self.common.dbus_state.ei_sender())
+        {
+            crate::xwayland_ei::listen(
+                &self.common.event_loop_handle,
+                listener,
+                client.clone(),
+                ei_sender,
+            );
+        }
 
         match self
             .common
@@ -173,7 +201,11 @@ impl State {
 
                     let xwayland_state = data.common.xwayland_state.as_mut().unwrap();
                     xwayland_state.xwm = Some(wm);
-                    xwayland_state.reload_cursor(1.);
+                    xwayland_state.reload_cursor(
+                        1.,
+                        data.common.theme.cosmic().cursor_theme.as_deref(),
+                        data.common.config.cosmic_conf.cursor_size,
+                    );
                     data.notify_ready();
 
                     data.common.update_xwayland_settings();
@@ -262,9 +294,9 @@ fn scale_cursor(
 }
 
 impl XWaylandState {
-    pub fn reload_cursor(&mut self, scale: f64) {
+    pub fn reload_cursor(&mut self, scale: f64, theme: Option<&str>, size: Option<u32>) {
         if let Some(wm) = self.xwm.as_mut() {
-            let (theme, size) = load_cursor_theme();
+            let (theme, size) = load_cursor_theme(theme, size);
             let cursor = Cursor::load(&theme, CursorIcon::Default, size);
             let image = cursor.get_image(scale.ceil() as u32, 0);
 
@@ -660,7 +692,10 @@ impl Common {
                 }
             }
         };
-        let (_, cursor_size) = load_cursor_env();
+        let (cursor_theme, cursor_size) = load_cursor_env(
+            self.theme.cosmic().cursor_theme.as_deref(),
+            self.config.cosmic_conf.cursor_size,
+        );
 
         // compare with current scale
         if let Some(xwayland) = self.xwayland_state.as_mut() {
@@ -692,10 +727,10 @@ impl Common {
                                 "Gdk/WindowScalingFactor".into(),
                                 (new_scale.floor() as i32).into(),
                             ),
-                            (
-                                "Gtk/CursorThemeSize".into(),
-                                ((new_scale * cursor_size as f64).round() as i32).into(),
-                            ),
+                            ("Xft/Antialias".into(), 1_i32.into()),
+                            ("Xft/Hinting".into(), 1_i32.into()),
+                            ("Xft/HintStyle".into(), "hintslight".to_string().into()),
+                            ("Xft/RGBA".into(), "none".to_string().into()),
                         ]
                         .into_iter(),
                     ) {
@@ -708,10 +743,20 @@ impl Common {
                 None
             };
 
+            // the cursor size can change on its own, or on scale change
+            if let Some(xwm) = xwayland.xwm.as_mut()
+                && let Err(err) = xwm.set_xsettings(std::iter::once((
+                    "Gtk/CursorThemeSize".into(),
+                    ((new_scale * cursor_size as f64).round() as i32).into(),
+                )))
+            {
+                warn!(wm_id = ?xwm.id(), ?err, "Failed to update XSETTINGS.");
+            }
+
             if xwayland
                 .xrdb_thread
                 .send((
-                    cosmic::icon_theme::default(),
+                    cursor_theme,
                     (new_scale * cursor_size as f64).round() as u32,
                 ))
                 .is_err()
@@ -720,7 +765,11 @@ impl Common {
             }
 
             // update cursor
-            xwayland.reload_cursor(new_scale);
+            xwayland.reload_cursor(
+                new_scale,
+                self.theme.cosmic().cursor_theme.as_deref(),
+                self.config.cosmic_conf.cursor_size,
+            );
 
             if let Some(geometries) = geometries {
                 // update client scale

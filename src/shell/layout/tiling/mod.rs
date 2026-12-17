@@ -482,9 +482,12 @@ impl TilingLayout {
                             *sizes.last_mut().unwrap() += diff;
                         }
                     }
+                    *current_sizes = sizes;
+                } else {
+                    let idx = idx.min(current_sizes.len());
+                    node.data_mut().add_window(idx);
                 }
 
-                *current_sizes = sizes;
                 let new_node = Node::new(Data::Mapped {
                     mapped: window.clone(),
                     last_geometry: Rectangle::from_size((100, 100).into()),
@@ -5058,7 +5061,7 @@ fn render_old_tree(
                 if let Some(minimize_geo) = minimize_geo {
                     scaled_geo = Some(
                         ease(
-                            EaseInOutCubic,
+                            Linear, // `percentage` is already eased using a function
                             EaseRectangle(*original_geo),
                             EaseRectangle(*minimize_geo),
                             percentage,
@@ -5080,7 +5083,7 @@ fn render_old_tree(
                     .unwrap_or(*original_geo);
 
                 let alpha = if minimize_geo.is_some() {
-                    1.0 - ((percentage - 0.5).max(0.0) * 2.0)
+                    super::minimize_alpha(percentage)
                 } else {
                     1.0 - percentage
                 };
@@ -5709,16 +5712,13 @@ fn render_new_tree(
                 )
             });
 
-            let was_minimized = if let Data::Mapped {
+            if let Data::Mapped {
                 minimize_rect: Some(minimize_rect),
                 ..
             } = &data
             {
-                old_geo = Some((*minimize_rect, (percentage * 2.0).min(1.0)));
-                true
-            } else {
-                false
-            };
+                old_geo = Some((*minimize_rect, super::unminimize_alpha(percentage)));
+            }
 
             let (scale, offset) = scaled_geo
                 .map(|adapted_geo| scale_to_center(original_geo, adapted_geo))
@@ -5740,23 +5740,13 @@ fn render_new_tree(
                 swap_desc.is_none_or(|desc| desc.node != node_id && desc.stack_window.is_none())
             }) {
                 (
-                    if was_minimized {
-                        ease(
-                            EaseInOutCubic,
-                            EaseRectangle(old_geo),
-                            EaseRectangle(new_geo),
-                            percentage,
-                        )
-                        .unwrap()
-                    } else {
-                        ease(
-                            Linear,
-                            EaseRectangle(old_geo),
-                            EaseRectangle(new_geo),
-                            percentage,
-                        )
-                        .unwrap()
-                    },
+                    ease(
+                        Linear, // `percentage` is already eased using a function
+                        EaseRectangle(old_geo),
+                        EaseRectangle(new_geo),
+                        percentage,
+                    )
+                    .unwrap(),
                     alpha,
                     old_geo != new_geo,
                 )
