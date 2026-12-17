@@ -121,7 +121,7 @@ use smithay::{
         xwayland_keyboard_grab::XWaylandKeyboardGrabState,
         xwayland_shell::XWaylandShellState,
     },
-    xwayland::XWaylandClientData,
+    xwayland::{X11Wm, XWaylandClientData},
 };
 use tracing::warn;
 
@@ -330,6 +330,7 @@ pub struct Common {
     pub xwayland_scale: Option<f64>,
     pub xwayland_state: Option<XWaylandState>,
     pub xwayland_shell_state: XWaylandShellState,
+    pub disconnected_xwms: Vec<X11Wm>,
     pub pointer_focus_state: Option<PointerFocusState>,
     pub pending_click_focus: Option<KeyboardFocusTarget>,
     pub session_lock_layer_state: SessionLockLayerState,
@@ -856,6 +857,7 @@ impl State {
                 xwayland_scale: None,
                 xwayland_state: None,
                 xwayland_shell_state,
+                disconnected_xwms: Vec::new(),
                 pointer_focus_state: None,
                 pending_click_focus: None,
                 dbus_state,

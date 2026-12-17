@@ -820,12 +820,20 @@ impl Common {
 }
 
 impl XwmHandler for State {
-    fn xwm_state(&mut self, _xwm: XwmId) -> &mut X11Wm {
-        self.common
+    fn xwm_state(&mut self, xwm: XwmId) -> &mut X11Wm {
+        let common = &mut self.common;
+        match common
             .xwayland_state
             .as_mut()
             .and_then(|state| state.xwm.as_mut())
-            .unwrap()
+        {
+            Some(wm) if wm.id() == xwm => wm,
+            _ => common
+                .disconnected_xwms
+                .iter_mut()
+                .find(|wm| wm.id() == xwm)
+                .unwrap(),
+        }
     }
 
     fn new_window(&mut self, _xwm: XwmId, _window: X11Surface) {}
@@ -1398,6 +1406,8 @@ impl XwmHandler for State {
 
     fn disconnected(&mut self, _xwm: XwmId) {
         let xwayland_state = self.common.xwayland_state.as_mut().unwrap();
-        xwayland_state.xwm = None;
+        if let Some(xwm) = xwayland_state.xwm.take() {
+            self.common.disconnected_xwms.push(xwm);
+        }
     }
 }
