@@ -19,7 +19,7 @@ use smithay::{
     wayland::{
         commit_timing::{CommitTimerBarrierStateUserData, CommitTimerStateUserData, Timestamp},
         compositor::{
-            Barrier, BufferAssignment, CompositorClientState, CompositorHandler, CompositorState,
+            BufferAssignment, CompositorClientState, CompositorHandler, CompositorState,
             SurfaceAttributes, SurfaceData, TraversalAction, add_blocker, add_post_commit_hook,
             add_pre_commit_hook, with_states, with_surface_tree_downward,
         },
@@ -189,14 +189,7 @@ impl CompositorHandler for State {
                 });
 
                 if let Some(timestamp) = timestamp {
-                    let barrier = with_states(surface, |states| {
-                        let barrier_state = states
-                            .data_map
-                            .get_or_insert(CommitTimerBarrierStateUserData::default);
-                        barrier_state.lock().unwrap().register(timestamp)
-                    });
-
-                    state.schedule_commit_timing(surface, timestamp, Some(barrier));
+                    state.schedule_commit_timing(surface, timestamp);
                 }
             }
 
@@ -430,12 +423,7 @@ impl CompositorHandler for State {
 }
 
 impl State {
-    fn schedule_commit_timing(
-        &self,
-        surface: &WlSurface,
-        deadline: Timestamp,
-        barrier: Option<Barrier>,
-    ) {
+    fn schedule_commit_timing(&self, surface: &WlSurface, deadline: Timestamp) {
         let next_deadline = Time::elapsed(&self.common.clock.now(), deadline.into());
 
         let target_deadline = if let Some(output) =
@@ -448,11 +436,15 @@ impl State {
             next_deadline
         };
 
-        if !target_deadline.is_zero()
-            && let Some(barrier) = barrier
-        {
+        if !target_deadline.is_zero() {
+            let barrier = with_states(surface, |states| {
+                let barrier_state = states
+                    .data_map
+                    .get_or_insert(CommitTimerBarrierStateUserData::default);
+                barrier_state.lock().unwrap().register(deadline)
+            });
             add_blocker(surface, barrier);
-        } else if target_deadline.is_zero() && barrier.is_some() {
+        } else {
             // let it go
             return;
         }
