@@ -472,17 +472,14 @@ impl State {
                     return TimeoutAction::Drop;
                 };
 
-                let Some((signaled, next_deadline)) = with_states(&surface, |states| {
+                let Some(signaled) = with_states(&surface, |states| {
                     let mut commit_timer_barrier_state = states
                         .data_map
                         .get::<CommitTimerBarrierStateUserData>()?
                         .lock()
                         .unwrap();
 
-                    Some((
-                        commit_timer_barrier_state.signal_until(deadline),
-                        commit_timer_barrier_state.next_deadline(),
-                    ))
+                    Some(commit_timer_barrier_state.signal_until(deadline))
                 }) else {
                     return TimeoutAction::Drop;
                 };
@@ -492,10 +489,6 @@ impl State {
                     state
                         .client_compositor_state(&client)
                         .blocker_cleared(state, dh);
-                }
-
-                if let Some(deadline) = next_deadline {
-                    state.schedule_commit_timing(&surface, deadline, None);
                 }
 
                 TimeoutAction::Drop
