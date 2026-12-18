@@ -13,6 +13,7 @@ use crate::{
         },
     },
     input::{
+        absolute_pointer::{map_absolute_pointer, warn_unresolvable_mapped_output},
         gestures::{GestureState, SwipeAction},
         tablet_emu::PointerEmulationGrab,
     },
@@ -93,6 +94,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub mod absolute_pointer;
 pub mod actions;
 pub mod gestures;
 pub mod tablet_emu;
@@ -506,98 +508,13 @@ impl State {
                         }
                         //If the pointer isn't grabbed, we should check if the focused element should be updated
                     } else if self.common.config.cosmic_conf.focus_follows_cursor {
-                        let shell = self.common.shell.read();
-                        let old_keyboard_target =
-                            State::element_under(original_position, &current_output, &shell, &seat);
-                        let new_keyboard_target =
-                            State::element_under(position, &output, &shell, &seat);
-
-                        if old_keyboard_target != new_keyboard_target
-                            && new_keyboard_target.is_some()
-                        {
-                            let create_source = if self.common.pointer_focus_state.is_none() {
-                                true
-                            } else {
-                                let PointerFocusState {
-                                    originally_focused_window,
-                                    scheduled_focused_window,
-                                    token,
-                                } = self.common.pointer_focus_state.as_ref().unwrap();
-
-                                if &new_keyboard_target == originally_focused_window {
-                                    //if we moved to the original window, just cancel the event
-                                    self.common.event_loop_handle.remove(*token);
-                                    //clear the state
-                                    self.common.pointer_focus_state = None;
-                                    false
-                                } else if &new_keyboard_target != scheduled_focused_window {
-                                    //if we moved to a new window, update the scheduled focus
-                                    self.common.event_loop_handle.remove(*token);
-                                    true
-                                } else {
-                                    //the state doesn't need to be updated or cleared
-                                    false
-                                }
-                            };
-
-                            if create_source {
-                                // prevent popups from being unfocusable if there is a gap between them and their parent
-                                let delay = calloop::timer::Timer::from_duration(
-                                    //default to 250ms
-                                    std::time::Duration::from_millis(
-                                        self.common.config.cosmic_conf.focus_follows_cursor_delay,
-                                    ),
-                                );
-                                let seat = seat.clone();
-                                let token = self
-                                    .common
-                                    .event_loop_handle
-                                    .insert_source(delay, move |_, _, state| {
-                                        let target = state
-                                            .common
-                                            .pointer_focus_state
-                                            .as_ref()
-                                            .unwrap()
-                                            .scheduled_focused_window
-                                            .clone();
-                                        //clear it prior in case the user twitches in the microsecond it
-                                        //takes this function to run
-                                        state.common.pointer_focus_state = None;
-
-                                        Shell::set_focus(
-                                            state,
-                                            target.as_ref(),
-                                            &seat,
-                                            Some(SERIAL_COUNTER.next_serial()),
-                                            false,
-                                        );
-
-                                        TimeoutAction::Drop
-                                    })
-                                    .ok();
-                                if token.is_some() {
-                                    let originally_focused_window =
-                                        if self.common.pointer_focus_state.is_none() {
-                                            old_keyboard_target
-                                        } else {
-                                            // In this case, the pointer has moved to a new window (neither original, nor scheduled)
-                                            // so we should preserve the original window for the focus state
-                                            self.common
-                                                .pointer_focus_state
-                                                .as_ref()
-                                                .unwrap()
-                                                .originally_focused_window
-                                                .clone()
-                                        };
-
-                                    self.common.pointer_focus_state = Some(PointerFocusState {
-                                        originally_focused_window,
-                                        scheduled_focused_window: new_keyboard_target,
-                                        token: token.unwrap(),
-                                    });
-                                }
-                            }
-                        }
+                        self.update_focus_follows_cursor(
+                            &seat,
+                            original_position,
+                            &current_output,
+                            position,
+                            &output,
+                        );
                     }
 
                     // If confined, help user to update valid coordinates can improve user experience
@@ -765,6 +682,9 @@ impl State {
                 if let Some(seat) = maybe_seat {
                     self.common.idle_notifier_state.notify_activity(&seat);
                     notify_cursor_activity(self, &seat, PointerEventKind::Motion);
+                    let original_position =
+                        seat.get_pointer().unwrap().current_location().as_global();
+                    let current_output = seat.active_output();
                     let (output, position) = if matches!(&backend_id, InputBackendId::Ei(_)) {
                         // EI absolute coordinates are in the compositor's *global*
                         // logical space: each advertised region carries its output's
@@ -791,16 +711,65 @@ impl State {
                             .unwrap_or_else(|| seat.active_output());
                         (output, position)
                     } else {
-                        let output = seat.active_output();
-                        let output_geometry = output.geometry();
-                        let position = output_geometry.loc.to_f64()
-                            + smithay::backend::input::AbsolutePositionEvent::position_transformed(
-                                &event,
-                                output_geometry.size.as_logical(),
+                        // A libinput absolute pointer reports positions in its
+                        // own device space, and `position_transformed`
+                        // normalizes that space onto the size we ask for. Ask
+                        // for the whole enabled output layout, not the active
+                        // output: mapping onto the active output confines the
+                        // device to whichever output happens to be active, at
+                        // the wrong scale, so a uinput pointer (remote desktop,
+                        // QEMU, ...) can never reach the other monitors. A
+                        // device with an explicit `map_to_output` keeps
+                        // addressing that one output. See
+                        // `absolute_pointer::map_absolute_pointer`.
+                        let outputs: Vec<Output> = self
+                            .common
+                            .shell
+                            .read()
+                            .outputs()
+                            .filter(|output| {
+                                let geometry = output.geometry();
+                                output.is_enabled() && geometry.size.w > 0 && geometry.size.h > 0
+                            })
+                            .cloned()
+                            .collect();
+                        let geometries: Vec<_> =
+                            outputs.iter().map(|output| output.geometry()).collect();
+                        let mapped_name =
+                            configured_map_to_output(&self.common.config, &event.device());
+                        let mapped = mapped_name.as_ref().and_then(|name| {
+                            outputs.iter().position(|output| output.name() == *name)
+                        });
+                        if let Some(name) = &mapped_name
+                            && mapped.is_none()
+                        {
+                            warn_unresolvable_mapped_output(&event.device().name(), name);
+                        }
+                        let active = outputs.iter().position(|output| *output == current_output);
+                        match map_absolute_pointer(&geometries, active, mapped, |size| {
+                            smithay::backend::input::AbsolutePositionEvent::position_transformed(
+                                &event, size,
                             )
-                            .as_global();
-                        (output, position)
+                        }) {
+                            Some((index, position)) => (outputs[index].clone(), position),
+                            // No enabled output to map onto: leave the pointer
+                            // where it is rather than inventing a position.
+                            None => (current_output.clone(), original_position),
+                        }
                     };
+                    // Absolute motion moves the pointer like relative motion
+                    // does, so focus follows it the same way.
+                    if !seat.get_pointer().unwrap().is_grabbed()
+                        && self.common.config.cosmic_conf.focus_follows_cursor
+                    {
+                        self.update_focus_follows_cursor(
+                            &seat,
+                            original_position,
+                            &current_output,
+                            position,
+                            &output,
+                        );
+                    }
                     let serial = SERIAL_COUNTER.next_serial();
                     let under = State::surface_under(position, &output, &self.common.shell.write())
                         .map(|(target, pos)| (target, pos.as_logical()));
@@ -3228,6 +3197,101 @@ impl State {
             }
         }
     }
+    /// Schedule a keyboard focus change for a pointer that moved from
+    /// `original_position` on `current_output` to `position` on `output`,
+    /// when focus follows the cursor. Shared by relative and absolute
+    /// pointer motion, so the two cannot drift apart.
+    fn update_focus_follows_cursor(
+        &mut self,
+        seat: &Seat<State>,
+        original_position: Point<f64, Global>,
+        current_output: &Output,
+        position: Point<f64, Global>,
+        output: &Output,
+    ) {
+        let shell = self.common.shell.read();
+        let old_keyboard_target =
+            State::element_under(original_position, current_output, &shell, seat);
+        let new_keyboard_target = State::element_under(position, output, &shell, seat);
+
+        if old_keyboard_target != new_keyboard_target && new_keyboard_target.is_some() {
+            let create_source = if self.common.pointer_focus_state.is_none() {
+                true
+            } else {
+                let PointerFocusState {
+                    originally_focused_window,
+                    scheduled_focused_window,
+                    token,
+                } = self.common.pointer_focus_state.as_ref().unwrap();
+
+                if &new_keyboard_target == originally_focused_window {
+                    //if we moved to the original window, just cancel the event
+                    self.common.event_loop_handle.remove(*token);
+                    //clear the state
+                    self.common.pointer_focus_state = None;
+                    false
+                } else if &new_keyboard_target != scheduled_focused_window {
+                    //if we moved to a new window, update the scheduled focus
+                    self.common.event_loop_handle.remove(*token);
+                    true
+                } else {
+                    //the state doesn't need to be updated or cleared
+                    false
+                }
+            };
+
+            if create_source {
+                // prevent popups from being unfocusable if there is a gap between them and their parent
+                let delay = calloop::timer::Timer::from_duration(
+                    //default to 250ms
+                    std::time::Duration::from_millis(
+                        self.common.config.cosmic_conf.focus_follows_cursor_delay,
+                    ),
+                );
+                let seat = seat.clone();
+                let token = self
+                    .common
+                    .event_loop_handle
+                    .insert_source(delay, move |_, _, state| {
+                        let target = state
+                            .common
+                            .pointer_focus_state
+                            .as_ref()
+                            .unwrap()
+                            .scheduled_focused_window
+                            .clone();
+                        //clear it prior in case the user twitches in the microsecond it
+                        //takes this function to run
+                        state.common.pointer_focus_state = None;
+
+                        Shell::set_focus(
+                            state,
+                            target.as_ref(),
+                            &seat,
+                            Some(SERIAL_COUNTER.next_serial()),
+                            false,
+                        );
+
+                        TimeoutAction::Drop
+                    })
+                    .ok();
+                if let Some(token) = token {
+                    let originally_focused_window = match &self.common.pointer_focus_state {
+                        None => old_keyboard_target,
+                        // In this case, the pointer has moved to a new window (neither original, nor scheduled)
+                        // so we should preserve the original window for the focus state
+                        Some(state) => state.originally_focused_window.clone(),
+                    };
+
+                    self.common.pointer_focus_state = Some(PointerFocusState {
+                        originally_focused_window,
+                        scheduled_focused_window: new_keyboard_target,
+                        token,
+                    });
+                }
+            }
+        }
+    }
 }
 
 // Output and workspace sessions for the given output
@@ -3271,18 +3335,22 @@ where
 
 // TODO Is it possible to determine mapping for external touchscreen?
 // Support map_to_region like sway?
+/// The output name a device is explicitly configured to map to, if any.
+///
+/// Unlike [`mapped_output_for_device`] this has no built-in-output fallback:
+/// an absolute pointer that nobody mapped addresses the whole layout, so it
+/// must be able to tell "not configured" from "configured".
+fn configured_map_to_output<D: Device + 'static>(config: &Config, device: &D) -> Option<String> {
+    <dyn Any>::downcast_ref::<InputDevice>(device).and_then(|device| config.map_to_output(device))
+}
+
 fn mapped_output_for_device<'a, D: Device + 'static>(
     config: &Config,
     shell: &'a Shell,
     device: &D,
 ) -> Option<&'a Output> {
-    let map_to_output = if let Some(device) = <dyn Any>::downcast_ref::<InputDevice>(device) {
-        config
-            .map_to_output(device)
-            .and_then(|name| shell.outputs().find(|output| output.name() == name))
-    } else {
-        None
-    };
+    let map_to_output = configured_map_to_output(config, device)
+        .and_then(|name| shell.outputs().find(|output| output.name() == name));
     map_to_output.or_else(|| shell.builtin_output())
 }
 
