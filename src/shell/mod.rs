@@ -2831,6 +2831,10 @@ impl Shell {
                 && let Some(stack) = mapped.stack_ref()
             {
                 let idx = stack_state.idx.min(stack.len());
+                if let Some(workspace) = self.space_for(mapped) {
+                    toplevel_enter_output(&surface, &workspace.output);
+                    toplevel_enter_workspace(&surface, &workspace.handle);
+                }
                 stack.add_window(surface, Some(idx), None);
                 return mapped.clone();
             } else {
