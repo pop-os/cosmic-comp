@@ -2912,9 +2912,19 @@ impl State {
                             }));
                         }
                     }
-                    Stage::OverrideRedirect { .. } => {
-                        // Override redirect windows take a grab on their own via
-                        // the Xwayland keyboard grab protocol. Don't focus them via click.
+                    Stage::OverrideRedirect { surface, location } => {
+                        if surface
+                            .surface_under(
+                                global_pos.as_logical(),
+                                location.as_logical(),
+                                WindowSurfaceType::ALL,
+                            )
+                            .is_some()
+                        {
+                            // Override-redirect windows take their own grab through XWayland. If the pointer
+                            // is over one, stop the search here.
+                            return ControlFlow::Break(Ok(None));
+                        }
                     }
                     Stage::StickyPopups(layout) => {
                         if let Some(element) =
