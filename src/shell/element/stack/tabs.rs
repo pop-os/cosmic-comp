@@ -585,7 +585,12 @@ where
                                 .get(&id)
                                 .copied()
                                 .unwrap_or(Rectangle {
-                                    x: layout.position().x,
+                                    x: layout.position().x
+                                        + animation
+                                            .next_bounds
+                                            .get(&id)
+                                            .copied()
+                                            .map_or(0., |next| next.width),
                                     y: layout.position().y,
                                     width: 0.,
                                     height: layout.bounds().height,
