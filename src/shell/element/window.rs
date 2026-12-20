@@ -878,6 +878,7 @@ impl Decorations<CosmicWindowInternal, Message> for DefaultDecorations {
             .on_drag(Message::DragStart)
             .on_close(Message::Close)
             .focused(win.window.is_activated(false))
+            .maximized(win.window.is_maximized(false))
             .on_double_click(Message::Maximize)
             .on_right_click(Message::Menu)
             .is_ssd(true)
