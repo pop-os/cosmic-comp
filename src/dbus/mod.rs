@@ -223,3 +223,26 @@ pub fn ready(common: &Common) -> Result<()> {
     })?;
     Ok(())
 }
+
+pub fn update_cursor_env(common: &Common) {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let mut vars = HashMap::from([(
+        "XCURSOR_PATH",
+        format!("{home}/.local/share/icons:{home}/.icons:/usr/share/icons:/usr/share/pixmaps"),
+    )]);
+    if let Some(theme) = common.theme.cosmic().cursor_theme.as_deref() {
+        vars.insert("XCURSOR_THEME", theme.to_string());
+    }
+    if let Some(size) = common.config.cosmic_conf.cursor_size {
+        vars.insert("XCURSOR_SIZE", size.to_string());
+    }
+    let result = zbus::block_on(async {
+        let conn = common.dbus_state.session_conn().await?;
+        let dbus = zbus::fdo::DBusProxy::new(conn).await?;
+        let vars: HashMap<&str, &str> = vars.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        dbus.update_activation_environment(vars).await
+    });
+    if let Err(err) = result {
+        tracing::warn!(?err, "Failed to update cursor environment");
+    }
+}
