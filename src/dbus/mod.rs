@@ -221,6 +221,7 @@ pub fn ready(common: &Common) -> Result<()> {
         ]))
         .await
     })?;
+    update_cursor_env(common);
     Ok(())
 }
 
