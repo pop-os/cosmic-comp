@@ -227,10 +227,14 @@ pub fn ready(common: &Common) -> Result<()> {
 
 pub fn update_cursor_env(common: &Common) {
     let home = std::env::var("HOME").unwrap_or_default();
-    let mut vars = HashMap::from([(
-        "XCURSOR_PATH",
-        format!("{home}/.local/share/icons:{home}/.icons:/usr/share/icons:/usr/share/pixmaps"),
-    )]);
+    let mut vars = if std::env::var_os("XCURSOR_PATH").is_none() {
+        HashMap::from([(
+            "XCURSOR_PATH",
+            format!("{home}/.local/share/icons:{home}/.icons:/usr/share/icons:/usr/share/pixmaps"),
+        )])
+    } else {
+        HashMap::new()
+    };
     if let Some(theme) = common.theme.cosmic().cursor_theme.as_deref() {
         vars.insert("XCURSOR_THEME", theme.to_string());
     }
