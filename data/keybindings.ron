@@ -110,6 +110,10 @@
     (modifiers: [Alt, Shift], key: "Tab"): System(WindowSwitcherPrevious),
     (modifiers: [Super], key: "Tab"): System(WindowSwitcher),
     (modifiers: [Super, Shift], key: "Tab"): System(WindowSwitcherPrevious),
+    (modifiers: [Alt], key: "grave"): System(AppWindowSwitcher),
+    (modifiers: [Alt, Shift], key: "grave"): System(AppWindowSwitcherPrevious),
+    (modifiers: [Super], key: "grave"): System(AppWindowSwitcher),
+    (modifiers: [Super, Shift], key: "grave"): System(AppWindowSwitcherPrevious),
 
     (modifiers: [], key: "Print"): System(Screenshot),
     (modifiers: [], key: "XF86AudioRaiseVolume"): System(VolumeRaise),
