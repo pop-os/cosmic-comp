@@ -62,9 +62,9 @@ use smithay::{
     desktop::{PopupKind, WindowSurfaceType, layer_map_for_output, space::SpaceElement},
     input::Seat,
     output::Output,
-    reexports::wayland_server::Client,
-    utils::{IsAlive, Logical, Physical, Point, Rectangle, Scale, Size},
-    wayland::{compositor::add_blocker, seat::WaylandFocus},
+    reexports::wayland_server::{Client, protocol::wl_surface::WlSurface},
+    utils::{IsAlive, Logical, Physical, Point, Rectangle, Scale, Serial, Size},
+    wayland::seat::WaylandFocus,
 };
 use std::{
     collections::{HashMap, VecDeque},
@@ -2347,6 +2347,18 @@ impl TilingLayout {
         }
     }
 
+    pub fn blockers_for(
+        &self,
+        surface: &WlSurface,
+        acked: Serial,
+    ) -> impl Iterator<Item = &TilingBlocker> {
+        self.queue
+            .trees
+            .iter()
+            .filter_map(|(_, _, blocker)| blocker.as_ref())
+            .filter(move |blocker| blocker.waits_for(surface, acked))
+    }
+
     pub fn animations_going(&self) -> bool {
         self.queue.animation_start.is_some()
     }
@@ -3123,13 +3135,7 @@ impl TilingLayout {
             }
 
             if !configures.is_empty() {
-                let blocker = TilingBlocker::new(configures);
-                for (surface, _) in &blocker.necessary_acks {
-                    if let Some(surface) = surface.wl_surface() {
-                        add_blocker(&surface, blocker.clone());
-                    }
-                }
-                return Some(blocker);
+                return Some(TilingBlocker::new(configures));
             }
         }
 
