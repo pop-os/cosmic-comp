@@ -1,3 +1,4 @@
+use crate::backend::render::hollow::HollowShaderElement;
 use crate::{
     backend::render::{
         IndicatorShader, Key, Usage, cursor::CursorState, element::AsGlowRenderer,
@@ -26,9 +27,8 @@ use smithay::{
         renderer::{
             ImportAll, ImportMem, Renderer,
             element::{Element, Id as RendererId, Kind, RenderElement, UnderlyingStorage},
-            gles::element::PixelShaderElement,
             glow::GlowRenderer,
-            utils::{CommitCounter, DamageSet, OpaqueRegions},
+            utils::{CommitCounter, DamageSet, OpaqueRegions, with_renderer_surface_state},
         },
     },
     desktop::{WindowSurfaceType, space::SpaceElement},
@@ -493,6 +493,16 @@ impl CosmicWindow {
                 p.appearance_conf,
             )
         });
+        let has_buffer = self.0.with_program(|p| {
+            p.window.wl_surface().is_some_and(|surface| {
+                with_renderer_surface_state(&surface, |state| state.buffer().is_some())
+                    .unwrap_or(false)
+            })
+        });
+        if !has_buffer {
+            return;
+        }
+
         let clip = ((!is_tiled && appearance.clip_floating_windows)
             || (is_tiled && appearance.clip_tiled_windows))
             && !is_maximized;
@@ -532,15 +542,19 @@ impl CosmicWindow {
                 CosmicMappedKey(CosmicMappedKeyInner::Window(Arc::downgrade(&self.0.0)));
 
             let (r, g, b, a) = bg_divider.into_components();
-            let elem = CosmicWindowRenderElement::Border(IndicatorShader::element(
-                renderer,
-                Key::Window(Usage::Border, window_key.clone()),
-                geo.to_i32_round().as_local(),
+            let elem = CosmicWindowRenderElement::Border(HollowShaderElement::outline(
+                IndicatorShader::element(
+                    renderer,
+                    Key::Window(Usage::Border, window_key.clone()),
+                    geo.to_i32_round().as_local(),
+                    1,
+                    radii,
+                    a * alpha,
+                    scale.x,
+                    [r, g, b],
+                ),
                 1,
                 radii,
-                a * alpha,
-                scale.x,
-                [r, g, b],
             ));
             push_above(elem);
         }
@@ -631,7 +645,7 @@ impl CosmicWindow {
         self.0
             .with_program(|p| p.window.max_size_without_ssd())
             .map(|size| {
-                if self.0.with_program(|p| !p.window.is_decorated(false)) {
+                if size.h != 0 && self.0.with_program(|p| !p.window.is_decorated(false)) {
                     size + (0, SSD_HEIGHT).into()
                 } else {
                     size
@@ -864,6 +878,7 @@ impl Decorations<CosmicWindowInternal, Message> for DefaultDecorations {
             .on_drag(Message::DragStart)
             .on_close(Message::Close)
             .focused(win.window.is_activated(false))
+            .maximized(win.window.is_maximized(false))
             .on_double_click(Message::Maximize)
             .on_right_click(Message::Menu)
             .is_ssd(true)
@@ -991,6 +1006,16 @@ impl KeyboardTarget<State> for CosmicWindow {
         self.0
             .with_program(|p| KeyboardTarget::key(&p.window, seat, data, key, state, serial, time))
     }
+    fn key_repeat(
+        &self,
+        _seat: &Seat<State>,
+        _data: &mut State,
+        _key: KeysymHandle<'_>,
+        _serial: Serial,
+        _time: InputTime,
+    ) {
+    }
+
     fn modifiers(
         &self,
         seat: &Seat<State>,
@@ -1403,8 +1428,8 @@ impl WaylandFocus for CosmicWindow {
 
 pub enum CosmicWindowRenderElement<R: AsGlowRenderer + ImportAll + ImportMem> {
     Header(IcedRenderElement<R>),
-    Shadow(PixelShaderElement),
-    Border(PixelShaderElement),
+    Shadow(HollowShaderElement),
+    Border(HollowShaderElement),
     Window(SurfaceRenderElement<R>),
 }
 

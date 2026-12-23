@@ -55,6 +55,7 @@
                 ./Cargo.lock
                 ./resources
                 ./cosmic-comp-config
+                ./cosmic-comp-ipc
               ];
             };
 

@@ -56,6 +56,7 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
     fmt,
+    mem::ManuallyDrop,
     os::fd::OwnedFd,
     path::Path,
     sync::{Arc, RwLock, atomic::AtomicBool, mpsc::Receiver},
@@ -119,7 +120,16 @@ struct OldDeviceState {
 #[derive(Debug)]
 pub struct LockedDevice<'a> {
     pub inner: &'a mut InnerDevice,
-    pub drm: LockedGbmDrmOutputManager<'a>,
+    pub drm: ManuallyDrop<LockedGbmDrmOutputManager<'a>>,
+}
+
+impl Drop for LockedDevice<'_> {
+    fn drop(&mut self) {
+        unsafe { ManuallyDrop::drop(&mut self.drm) };
+        for surface in self.inner.surfaces.values() {
+            surface.unpause();
+        }
+    }
 }
 
 pub struct InnerDevice {
@@ -857,9 +867,12 @@ impl Device {
     }
 
     pub fn lock(&mut self) -> LockedDevice<'_> {
+        for surface in self.inner.surfaces.values() {
+            surface.pause();
+        }
         LockedDevice {
             inner: &mut self.inner,
-            drm: self.drm.lock(),
+            drm: ManuallyDrop::new(self.drm.lock()),
         }
     }
 
@@ -904,31 +917,41 @@ impl LockedDevice<'_> {
                 .surfaces
                 .iter()
                 .filter(|(_, s)| s.is_active())
-                .map(|(crtc, surface)| (*crtc, surface.output.clone()))
+                .map(|(crtc, surface)| (*crtc, (surface.output.clone(), surface.get_dpms())))
                 .collect::<HashMap<_, _>>();
 
             for (crtc, compositor) in self.drm.compositors().iter() {
-                let elements = match output_map.get(crtc) {
-                    Some(output) => output_elements(
-                        Some(&self.inner.render_node),
-                        renderer,
-                        shell,
-                        now,
-                        output,
-                        CursorMode::All,
-                        None,
-                        None,
-                    )
-                    .with_context(|| "Failed to render outputs")?,
-                    None => Vec::new(),
+                let (elements, dpms) = match output_map.get(crtc) {
+                    Some((output, dpms)) => (
+                        output_elements(
+                            Some(&self.inner.render_node),
+                            renderer,
+                            shell,
+                            now,
+                            output,
+                            CursorMode::All,
+                            None,
+                            None,
+                        )
+                        .with_context(|| "Failed to render outputs")?,
+                        *dpms,
+                    ),
+                    None => (Vec::new(), true),
                 };
 
-                let mut compositor = compositor.lock().unwrap();
-                compositor.render_frame(renderer, &elements, CLEAR_COLOR, FrameFlags::empty())?;
-                if let Err(err) = compositor.commit_frame()
-                    && !matches!(err, FrameError::EmptyFrame)
-                {
-                    return Err(err.into());
+                if dpms {
+                    let mut compositor = compositor.lock().unwrap();
+                    compositor.render_frame(
+                        renderer,
+                        &elements,
+                        CLEAR_COLOR,
+                        FrameFlags::empty(),
+                    )?;
+                    if let Err(err) = compositor.commit_frame()
+                        && !matches!(err, FrameError::EmptyFrame)
+                    {
+                        return Err(err.into());
+                    }
                 }
             }
         }

@@ -17,6 +17,14 @@ use super::CosmicSurface;
 pub mod floating;
 pub mod tiling;
 
+fn minimize_alpha(progress: f32) -> f32 {
+    1.0 - ((progress - 0.5).max(0.0) * 2.0)
+}
+
+fn unminimize_alpha(progress: f32) -> f32 {
+    (progress * 2.0).min(1.0)
+}
+
 pub fn is_dialog(window: &CosmicSurface) -> bool {
     // Check "window type"
     match window.0.underlying_surface() {

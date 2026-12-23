@@ -67,6 +67,9 @@ pub fn init_backend_auto(
             .get_keyboard()
             .ok_or_else(|| anyhow!("`shell::create_seat` did not setup keyboard"))?;
 
+        // TODO: Handle wl_seat v10 everywhere
+        keyboard.set_compositor_side_repeat(false);
+
         state
             .common
             .shell

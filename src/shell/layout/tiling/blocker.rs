@@ -1,6 +1,8 @@
 use crate::shell::element::CosmicSurface;
 use smithay::{
-    reexports::wayland_server::{Client, Resource, backend::ClientId},
+    reexports::wayland_server::{
+        Client, Resource, backend::ClientId, protocol::wl_surface::WlSurface,
+    },
     utils::{IsAlive, Serial},
     wayland::{
         compositor::{Blocker, BlockerState},
@@ -14,7 +16,7 @@ use std::{
 
 #[derive(Debug, Clone)]
 pub struct TilingBlocker {
-    pub necessary_acks: Vec<(CosmicSurface, Serial)>,
+    necessary_acks: Vec<(CosmicSurface, Serial)>,
     start: Instant,
 }
 
@@ -34,6 +36,12 @@ impl TilingBlocker {
             necessary_acks: configures.into_iter().collect(),
             start: Instant::now(),
         }
+    }
+
+    pub fn waits_for(&self, surface: &WlSurface, acked: Serial) -> bool {
+        self.necessary_acks
+            .iter()
+            .any(|(surf, serial)| surf == surface && *serial <= acked)
     }
 
     pub fn is_ready(&self) -> bool {

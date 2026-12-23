@@ -1,4 +1,5 @@
 use super::window::{Focus, RESIZE_BORDER};
+use crate::backend::render::hollow::HollowShaderElement;
 use crate::{
     backend::render::{
         IndicatorShader, Key, Usage, cursor::CursorState, element::AsGlowRenderer,
@@ -43,7 +44,6 @@ use smithay::{
         renderer::{
             ImportAll, ImportMem, Renderer,
             element::{Element, Id as RendererId, Kind, RenderElement, UnderlyingStorage},
-            gles::element::PixelShaderElement,
             glow::GlowRenderer,
             utils::{CommitCounter, DamageSet, OpaqueRegions},
         },
@@ -122,6 +122,7 @@ pub struct CosmicStackInternal {
     scroll_to_focus: bool,
     // Child window with keyboard focus
     previous_keyboard: Option<WeakCosmicSurface>,
+    active_modifiers: ModifiersState,
     pointer_entered: Option<Focus>,
     touch_serial: u32,
     tablet_serial: u32,
@@ -161,6 +162,13 @@ impl CosmicStackInternal {
                 seat,
                 data,
                 Vec::new(), /* TODO */
+                serial,
+            );
+            KeyboardTarget::modifiers(
+                &self.windows[self.active],
+                seat,
+                data,
+                self.active_modifiers,
                 serial,
             );
             self.previous_keyboard = Some(self.windows[self.active].downgrade());
@@ -204,6 +212,7 @@ impl CosmicStack {
                 previous_index: None,
                 scroll_to_focus: false,
                 previous_keyboard: None,
+                active_modifiers: ModifiersState::default(),
                 pointer_entered: None,
                 touch_serial: 0,
                 tablet_serial: 0,
@@ -240,10 +249,10 @@ impl CosmicStack {
                 p.previous_index = last_mod_serial.map(|s| (s, p.active));
             }
 
-            if let Some(geo) = &mut p.geometry {
-                geo.loc.y += TAB_HEIGHT;
-                geo.size.h -= TAB_HEIGHT;
-                window.set_geometry(*geo, TAB_HEIGHT as u32);
+            if let Some(mut window_geo) = p.geometry {
+                window_geo.loc.y += TAB_HEIGHT;
+                window_geo.size.h -= TAB_HEIGHT;
+                window.set_geometry(window_geo, TAB_HEIGHT as u32);
             }
             window.send_configure();
             if let Some(idx) = idx {
@@ -509,6 +518,15 @@ impl CosmicStack {
         self.0.with_program(|p| p.windows.clone().into_iter())
     }
 
+    pub fn set_fullscreen<S>(&self, window: &S, fullscreen: bool)
+    where
+        CosmicSurface: PartialEq<S>,
+    {
+        if let Some(window) = self.surfaces().find(|s| s == window) {
+            window.set_fullscreen(fullscreen);
+        }
+    }
+
     pub fn focus_under(
         &self,
         mut relative_pos: Point<f64, Logical>,
@@ -681,11 +699,11 @@ impl CosmicStack {
 
             let mut geo = SpaceElement::geometry(&p.windows[p.active]).to_f64();
             geo.size.h += TAB_HEIGHT as f64;
+            // Scale before clamping, like windows do, so a scaled-up shadow still fits its tile.
+            geo = geo.upscale(scale);
             if let Some(max_size) = max_size {
                 geo.size = geo.size.clamp(Size::default(), max_size.to_f64());
             }
-
-            geo = geo.upscale(scale);
             geo.loc += location.to_f64().to_logical(output_scale);
 
             let window_key =
@@ -765,16 +783,23 @@ impl CosmicStack {
 
             if !maximized {
                 let (r, g, b, a) = p.theme.cosmic().bg_divider().into_components();
-                push_above(CosmicStackRenderElement::Border(IndicatorShader::element(
-                    renderer,
-                    Key::Window(Usage::Border, window_key.clone()),
-                    geo.to_i32_round().as_local(),
-                    1,
-                    radii.unwrap_or([0; 4]),
-                    a * alpha,
-                    scale.x,
-                    [r, g, b],
-                )));
+                let radii = radii.unwrap_or([0; 4]);
+                push_above(CosmicStackRenderElement::Border(
+                    HollowShaderElement::outline(
+                        IndicatorShader::element(
+                            renderer,
+                            Key::Window(Usage::Border, window_key.clone()),
+                            geo.to_i32_round().as_local(),
+                            1,
+                            radii,
+                            a * alpha,
+                            scale.x,
+                            [r, g, b],
+                        ),
+                        1,
+                        radii,
+                    ),
+                ));
             };
 
             let radii = radii.map(|[_, _, c, d]| [0, 0, c, d]);
@@ -914,13 +939,25 @@ impl CosmicStack {
                     ),
                 }
             })
-            .map(|size| size + (0, TAB_HEIGHT).into());
+            .map(|size| {
+                if size.h == 0 {
+                    size
+                } else {
+                    size + (0, TAB_HEIGHT).into()
+                }
+            });
         // The problem is, with accumulated sizes, the minimum size could be larger than our maximum...
         let min_size = self.min_size();
         match (theoretical_max, min_size) {
             (None, _) => None,
             (Some(max), None) => Some(max),
-            (Some(max), Some(min)) => Some((max.w.max(min.w), max.h.max(min.h)).into()),
+            (Some(max), Some(min)) => Some(
+                (
+                    if max.w == 0 { 0 } else { max.w.max(min.w) },
+                    if max.h == 0 { 0 } else { max.h.max(min.h) },
+                )
+                    .into(),
+            ),
         }
     }
 
@@ -1401,7 +1438,7 @@ impl SpaceElement for CosmicStack {
             .with_program(|p| SpaceElement::z_index(&p.windows[p.active]))
     }
     fn refresh(&self) {
-        self.0.with_program(|p| {
+        let new_width = self.0.with_program(|p| {
             // don't let the stack become empty
             let old_active = p.active;
             let active = p.windows[old_active].clone();
@@ -1411,12 +1448,6 @@ impl SpaceElement for CosmicStack {
             }
 
             p.active = p.active.min(p.windows.len() - 1);
-
-            if old_active != p.active {
-                self.0
-                    .resize(Size::from((self.active().geometry().size.w, TAB_HEIGHT)));
-                self.0.force_redraw();
-            }
 
             p.windows.iter().enumerate().for_each(|(i, w)| {
                 if i == p.active {
@@ -1428,7 +1459,13 @@ impl SpaceElement for CosmicStack {
 
                 SpaceElement::refresh(w)
             });
+
+            (old_active != p.active).then(|| p.windows[p.active].geometry().size.w)
         });
+        if let Some(width) = new_width {
+            self.0.resize(Size::from((width, TAB_HEIGHT)));
+            self.0.force_redraw();
+        }
         SpaceElement::refresh(&self.0);
     }
 }
@@ -1474,6 +1511,15 @@ impl KeyboardTarget<State> for CosmicStack {
             }
         })
     }
+    fn key_repeat(
+        &self,
+        _seat: &Seat<State>,
+        _data: &mut State,
+        _key: KeysymHandle<'_>,
+        _serial: Serial,
+        _time: InputTime,
+    ) {
+    }
     fn modifiers(
         &self,
         seat: &Seat<State>,
@@ -1486,6 +1532,7 @@ impl KeyboardTarget<State> for CosmicStack {
             if !p.group_focused {
                 KeyboardTarget::modifiers(&p.windows[p.active], seat, data, modifiers, serial)
             }
+            p.active_modifiers = modifiers;
         })
     }
 }
@@ -1943,8 +1990,8 @@ impl TabletToolTarget<State> for CosmicStack {
 
 pub enum CosmicStackRenderElement<R: Renderer + ImportAll + ImportMem> {
     Header(IcedRenderElement<R>),
-    Shadow(PixelShaderElement),
-    Border(PixelShaderElement),
+    Shadow(HollowShaderElement),
+    Border(HollowShaderElement),
     Window(SurfaceRenderElement<R>),
 }
 

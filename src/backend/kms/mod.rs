@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::{
+    backend::render::init_shaders,
     config::{CompOutputConfig, ScreenFilter},
     shell::Shell,
     state::BackendData,
@@ -53,6 +54,7 @@ use surface::GbmDrmOutput;
 use tracing::{debug, error, info, warn};
 
 use std::{
+    borrow::BorrowMut,
     collections::{HashMap, HashSet},
     path::Path,
     sync::{Arc, RwLock, atomic::AtomicBool},
@@ -361,7 +363,9 @@ fn software_renderer() -> anyhow::Result<GlowRenderer> {
         .ok_or_else(|| anyhow::anyhow!("no EGL device found with `EGL_MESA_device_software`"))?;
     let display = unsafe { EGLDisplay::new(device)? };
     let context = EGLContext::new(&display)?;
-    unsafe { Ok(GlowRenderer::new(context)?) }
+    let mut renderer = unsafe { GlowRenderer::new(context)? };
+    init_shaders(renderer.borrow_mut()).context("Failed to initialize shaders")?;
+    Ok(renderer)
 }
 
 fn init_udev(

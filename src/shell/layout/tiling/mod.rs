@@ -62,9 +62,9 @@ use smithay::{
     desktop::{PopupKind, WindowSurfaceType, layer_map_for_output, space::SpaceElement},
     input::Seat,
     output::Output,
-    reexports::wayland_server::Client,
-    utils::{IsAlive, Logical, Physical, Point, Rectangle, Scale, Size},
-    wayland::{compositor::add_blocker, seat::WaylandFocus},
+    reexports::wayland_server::{Client, protocol::wl_surface::WlSurface},
+    utils::{IsAlive, Logical, Physical, Point, Rectangle, Scale, Serial, Size},
+    wayland::seat::WaylandFocus,
 };
 use std::{
     collections::{HashMap, VecDeque},
@@ -2347,6 +2347,18 @@ impl TilingLayout {
         }
     }
 
+    pub fn blockers_for(
+        &self,
+        surface: &WlSurface,
+        acked: Serial,
+    ) -> impl Iterator<Item = &TilingBlocker> {
+        self.queue
+            .trees
+            .iter()
+            .filter_map(|(_, _, blocker)| blocker.as_ref())
+            .filter(move |blocker| blocker.waits_for(surface, acked))
+    }
+
     pub fn animations_going(&self) -> bool {
         self.queue.animation_start.is_some()
     }
@@ -3123,13 +3135,7 @@ impl TilingLayout {
             }
 
             if !configures.is_empty() {
-                let blocker = TilingBlocker::new(configures);
-                for (surface, _) in &blocker.necessary_acks {
-                    if let Some(surface) = surface.wl_surface() {
-                        add_blocker(&surface, blocker.clone());
-                    }
-                }
-                return Some(blocker);
+                return Some(TilingBlocker::new(configures));
             }
         }
 
@@ -5061,7 +5067,7 @@ fn render_old_tree(
                 if let Some(minimize_geo) = minimize_geo {
                     scaled_geo = Some(
                         ease(
-                            EaseInOutCubic,
+                            Linear, // `percentage` is already eased using a function
                             EaseRectangle(*original_geo),
                             EaseRectangle(*minimize_geo),
                             percentage,
@@ -5083,7 +5089,7 @@ fn render_old_tree(
                     .unwrap_or(*original_geo);
 
                 let alpha = if minimize_geo.is_some() {
-                    1.0 - ((percentage - 0.5).max(0.0) * 2.0)
+                    super::minimize_alpha(percentage)
                 } else {
                     1.0 - percentage
                 };
@@ -5482,13 +5488,21 @@ fn render_new_tree_windows<R>(
                 } else {
                     Some(geo.size.as_logical())
                 };
+                // While animating, the window is stretched from its current size to `geo`, so the
+                // shadow must fill `geo` too.
+                let shadow_scale = if animating && !is_overview {
+                    let current = geo.size.as_logical().to_f64() / mapped.geometry().size.to_f64();
+                    current.x.max(current.y)
+                } else {
+                    scale.x.min(scale.y)
+                };
                 let shadow_element = mapped.shadow_render_element(
                     renderer,
                     geo.loc.as_logical().to_physical_precise_round(output_scale)
                         - elem_geometry.loc,
                     max_size,
                     Scale::from(output_scale),
-                    scale.x.min(scale.y),
+                    shadow_scale,
                     alpha,
                 );
 
@@ -5712,16 +5726,13 @@ fn render_new_tree(
                 )
             });
 
-            let was_minimized = if let Data::Mapped {
+            if let Data::Mapped {
                 minimize_rect: Some(minimize_rect),
                 ..
             } = &data
             {
-                old_geo = Some((*minimize_rect, (percentage * 2.0).min(1.0)));
-                true
-            } else {
-                false
-            };
+                old_geo = Some((*minimize_rect, super::unminimize_alpha(percentage)));
+            }
 
             let (scale, offset) = scaled_geo
                 .map(|adapted_geo| scale_to_center(original_geo, adapted_geo))
@@ -5743,23 +5754,13 @@ fn render_new_tree(
                 swap_desc.is_none_or(|desc| desc.node != node_id && desc.stack_window.is_none())
             }) {
                 (
-                    if was_minimized {
-                        ease(
-                            EaseInOutCubic,
-                            EaseRectangle(old_geo),
-                            EaseRectangle(new_geo),
-                            percentage,
-                        )
-                        .unwrap()
-                    } else {
-                        ease(
-                            Linear,
-                            EaseRectangle(old_geo),
-                            EaseRectangle(new_geo),
-                            percentage,
-                        )
-                        .unwrap()
-                    },
+                    ease(
+                        Linear, // `percentage` is already eased using a function
+                        EaseRectangle(old_geo),
+                        EaseRectangle(new_geo),
+                        percentage,
+                    )
+                    .unwrap(),
                     alpha,
                     old_geo != new_geo,
                 )

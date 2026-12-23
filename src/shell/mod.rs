@@ -171,6 +171,10 @@ impl OverviewMode {
         }
     }
 
+    pub fn floating_alpha(&self) -> f32 {
+        1.0 - 0.4 * self.alpha().unwrap_or(0.0)
+    }
+
     pub fn is_active(&self) -> bool {
         matches!(self, OverviewMode::Started(_, _) | OverviewMode::Active(_))
     }
@@ -880,9 +884,10 @@ impl Workspaces {
         }
     }
 
-    pub fn add_output(
+    pub fn add_output<'a>(
         &mut self,
         output: &Output,
+        seats: impl Iterator<Item = &'a Seat<State>>,
         workspace_state: &mut WorkspaceUpdateGuard<'_, State>,
     ) {
         if self.sets.contains_key(output) {
@@ -948,6 +953,18 @@ impl Workspaces {
             }
         }
         self.sets.insert(output.clone(), set);
+
+        for seat in seats {
+            if !self.sets.contains_key(&seat.active_output()) {
+                seat.set_active_output(output);
+            }
+            if seat
+                .focused_output()
+                .is_some_and(|focused| !self.sets.contains_key(&focused))
+            {
+                seat.set_focused_output(None);
+            }
+        }
     }
 
     pub fn remove_output<'a>(
@@ -969,10 +986,14 @@ impl Workspaces {
                 }
             }
 
-            // TODO: Heuristic which output to move to.
-            // It is supposed to be the *most* internal, we just pick the first one for now
-            // and hope enumeration order works in our favor.
-            let new_output = self.sets.get_index(0).map(|(o, _)| o.clone());
+            // Move to the most internal output: the built-in panel when there is one (the
+            // screen that stays when external ones are unplugged), otherwise the first.
+            let new_output = self
+                .sets
+                .keys()
+                .find(|o| o.is_internal())
+                .or_else(|| self.sets.get_index(0).map(|(o, _)| o))
+                .cloned();
             if let Some(new_output) = new_output {
                 for seat in seats {
                     if &seat.active_output() == output {
@@ -1561,9 +1582,12 @@ impl Drop for OutputId {
 impl Common {
     pub fn add_output(&mut self, output: &Output) {
         let mut shell = self.shell.write();
-        shell
-            .workspaces
-            .add_output(output, &mut self.workspace_state.update());
+        let shell_ref = &mut *shell;
+        shell_ref.workspaces.add_output(
+            output,
+            shell_ref.seats.iter(),
+            &mut self.workspace_state.update(),
+        );
 
         output
             .user_data()
@@ -2807,6 +2831,10 @@ impl Shell {
                 && let Some(stack) = mapped.stack_ref()
             {
                 let idx = stack_state.idx.min(stack.len());
+                if let Some(workspace) = self.space_for(mapped) {
+                    toplevel_enter_output(&surface, &workspace.output);
+                    toplevel_enter_workspace(&surface, &workspace.handle);
+                }
                 stack.add_window(surface, Some(idx), None);
                 return mapped.clone();
             } else {
@@ -5123,7 +5151,7 @@ impl Shell {
                 // Must be set before `map_internal`/`unmap` below, as both may call
                 // intermediate `configure()`, which would send a configure event without the
                 // fullscreen state, causing clients like Chromium to cancel the transition.
-                mapped.set_fullscreen(true);
+                mapped.set_fullscreen(surface, true);
 
                 if let Some(state) = mapped.maximized_state.lock().unwrap().take() {
                     mapped.set_maximized(false);
@@ -5172,7 +5200,7 @@ impl Shell {
             // Must be set before `unmap_surface()`.
             // `Workspace::unmap_surface` may call intermediate `configure()` internally, which would send
             // a configure event without the fullscreen state, causing clients like Chromium to cancel the transition.
-            mapped.set_fullscreen(true);
+            mapped.set_fullscreen(surface, true);
 
             let from = workspace.element_geometry(&mapped).unwrap();
             let (surface, state) = workspace.unmap_surface(surface).unwrap();
