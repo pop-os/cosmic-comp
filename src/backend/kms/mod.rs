@@ -449,6 +449,7 @@ impl State {
         loop_handle.insert_idle(move |state| {
             // add new devices, update devices now
             let mut added = Vec::new();
+            let mut lost_device = false;
             for (dev, path) in dispatcher.as_source_ref().device_list() {
                 let drm_node = match DrmNode::from_dev_id(dev) {
                     Ok(node) => node,
@@ -476,13 +477,7 @@ impl State {
                                         "Failed to re-open drm device {}. Device lost",
                                         path.display(),
                                     );
-                                    if let Err(err) = state.device_removed(dev, &dh) {
-                                        error!(
-                                            ?err,
-                                            "Failed to close drm device {}.",
-                                            path.display(),
-                                        );
-                                    };
+                                    lost_device = true;
                                 }
                             }
                         }
@@ -496,17 +491,7 @@ impl State {
             }
 
             // update outputs
-            if let Err(err) = state.refresh_output_config() {
-                warn!("Unable to load output config: {}", err);
-                if !added.is_empty() {
-                    for output in added {
-                        output.config_mut().enabled = OutputState::Disabled;
-                    }
-                    if let Err(err) = state.refresh_output_config() {
-                        error!("Unrecoverable config error: {}", err);
-                    }
-                }
-            }
+            state.refresh_devices(lost_device, added);
 
             OutputPowerState::refresh(state);
             state.common.refresh();
