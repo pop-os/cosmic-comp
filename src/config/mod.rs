@@ -35,9 +35,9 @@ pub use smithay::{
 use std::{
     cell::{Ref, RefCell},
     collections::{BTreeMap, HashMap},
-    fs::OpenOptions,
+    fs::{File, OpenOptions},
     io::Write,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, atomic::AtomicBool},
 };
 use tracing::{error, warn};
@@ -706,26 +706,20 @@ impl<T: Serialize> Drop for PersistenceGuard<'_, T> {
                 }
             };
 
-            let mut writer = match OpenOptions::new()
-                .create(true)
-                .truncate(true)
-                .write(true)
-                .open(path)
-            {
-                Ok(writer) => writer,
-                Err(err) => {
-                    warn!(?err, "Failed to persist {}.", path.display());
-                    return;
-                }
-            };
-
-            if let Err(err) = writer.write_all(content.as_bytes()) {
+            if let Err(err) = write_atomically(path, content.as_bytes()) {
                 warn!(?err, "Failed to persist {}", path.display());
-            } else {
-                let _ = writer.flush();
             }
         }
     }
+}
+
+fn write_atomically(path: &Path, content: &[u8]) -> std::io::Result<()> {
+    let mut tmp_path = path.as_os_str().to_owned();
+    tmp_path.push(".tmp");
+    let mut file = File::create(&tmp_path)?;
+    file.write_all(content)?;
+    file.sync_all()?;
+    std::fs::rename(&tmp_path, path)
 }
 
 impl DynamicConfig {
