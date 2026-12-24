@@ -1026,6 +1026,7 @@ fn config_changed(config: cosmic_config::Config, keys: Vec<String>, state: &mut 
                 if new != state.common.config.cosmic_conf.cursor_size {
                     state.common.config.cosmic_conf.cursor_size = new;
                     crate::backend::render::cursor::reload_cursors(state);
+                    crate::dbus::update_cursor_env(&state.common);
                 }
             }
             "cursor_hide" => {
