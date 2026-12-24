@@ -226,20 +226,17 @@ pub fn ready(common: &Common) -> Result<()> {
 }
 
 pub fn update_cursor_env(common: &Common) {
-    let home = std::env::var("HOME").unwrap_or_default();
-    let mut vars = if std::env::var_os("XCURSOR_PATH").is_none() {
-        HashMap::from([(
+    let (theme, size) = crate::backend::render::cursor::load_cursor_env(
+        common.theme.cosmic().cursor_theme.as_deref(),
+        common.config.cosmic_conf.cursor_size,
+    );
+    let mut vars = HashMap::from([("XCURSOR_THEME", theme), ("XCURSOR_SIZE", size.to_string())]);
+    if std::env::var_os("XCURSOR_PATH").is_none() {
+        let home = std::env::var("HOME").unwrap_or_default();
+        vars.insert(
             "XCURSOR_PATH",
             format!("{home}/.local/share/icons:{home}/.icons:/usr/share/icons:/usr/share/pixmaps"),
-        )])
-    } else {
-        HashMap::new()
-    };
-    if let Some(theme) = common.theme.cosmic().cursor_theme.as_deref() {
-        vars.insert("XCURSOR_THEME", theme.to_string());
-    }
-    if let Some(size) = common.config.cosmic_conf.cursor_size {
-        vars.insert("XCURSOR_SIZE", size.to_string());
+        );
     }
     let result = zbus::block_on(async {
         let conn = common.dbus_state.session_conn().await?;
