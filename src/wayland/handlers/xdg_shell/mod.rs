@@ -23,6 +23,7 @@ use smithay::{
     utils::{Logical, Point, Serial},
     wayland::{
         compositor::{add_blocker, with_states},
+        input_method::InputMethodSeat,
         seat::WaylandFocus,
         shell::xdg::{
             Configure, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface,
@@ -137,8 +138,17 @@ impl XdgShellHandler for State {
             match ret {
                 Ok(mut grab) => {
                     if let Some(keyboard) = seat.get_keyboard() {
+                        // Allow the grab for popup to happen for following cases:
+                        // 1. keyboard grab is by an IME, or
+                        // 2. the serial is from pointer event
+                        let pointer_grabbed = seat
+                            .get_pointer()
+                            .is_some_and(|pointer| pointer.has_grab(serial));
+                        let ime_grabbed = seat.input_method().keyboard_grab_client().is_some();
                         if keyboard.is_grabbed()
-                            && !(keyboard.has_grab(serial)
+                            && !(ime_grabbed
+                                || pointer_grabbed
+                                || keyboard.has_grab(serial)
                                 || keyboard.has_grab(grab.previous_serial().unwrap_or(serial)))
                         {
                             grab.ungrab(PopupUngrabStrategy::All);
