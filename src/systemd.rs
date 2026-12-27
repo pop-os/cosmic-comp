@@ -2,31 +2,40 @@
 
 use crate::state::Common;
 use libsystemd::daemon::{NotifyState, booted, notify};
-use std::process::Command;
 use tracing::{error, warn};
 
 pub fn ready(common: &Common) {
     if booted() {
-        match Command::new("systemctl")
-            .args(["--user", "import-environment", "WAYLAND_DISPLAY", "DISPLAY"])
-            .env("WAYLAND_DISPLAY", &common.socket)
-            .env(
-                "DISPLAY",
+        let environment = vec![
+            format!("WAYLAND_DISPLAY={}", common.socket.to_string_lossy()),
+            format!(
+                "DISPLAY={}",
                 common
                     .xwayland_state
                     .as_ref()
                     .map(|s| format!(":{}", s.display))
-                    .unwrap_or_default(),
-            )
-            .status()
-        {
-            Ok(x) if x.success() => {}
-            Ok(x) => warn!(
-                exit_code = ?x.code(),
-                "Failed to import WAYLAND_DISPLAY/DISPLAY into systemd",
+                    .unwrap_or_default()
             ),
-            Err(err) => error!(?err, "Failed to run systemctl although booted with systemd",),
-        };
+        ];
+        if let Err(err) = zbus::block_on(async {
+            common
+                .dbus_state
+                .session_conn()
+                .await?
+                .call_method(
+                    Some("org.freedesktop.systemd1"),
+                    "/org/freedesktop/systemd1",
+                    Some("org.freedesktop.systemd1.Manager"),
+                    "SetEnvironment",
+                    &(environment,),
+                )
+                .await
+        }) {
+            warn!(
+                ?err,
+                "Failed to import WAYLAND_DISPLAY/DISPLAY into systemd"
+            );
+        }
     }
 
     if let Err(err) = notify(false, &[NotifyState::Ready]) {
