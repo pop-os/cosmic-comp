@@ -1,6 +1,6 @@
 use std::{
+    collections::BTreeMap,
     ffi::OsString,
-    io::Write,
     os::unix::io::OwnedFd,
     process::Stdio,
     sync::mpsc::{self, Receiver, Sender},
@@ -35,7 +35,15 @@ use smithay::{
     },
     desktop::space::SpaceElement,
     input::{keyboard::ModifiersState, pointer::CursorIcon, tablet::TabletSeatTrait},
-    reexports::{wayland_server::Client, x11rb::protocol::xproto::Window as X11Window},
+    reexports::{
+        wayland_server::Client,
+        x11rb::{
+            self,
+            connection::Connection as _,
+            protocol::xproto::{AtomEnum, ConnectionExt as _, PropMode, Window as X11Window},
+            wrapper::ConnectionExt as _,
+        },
+    },
     utils::{
         Buffer as BufferCoords, Logical, Point, Rectangle, SERIAL_COUNTER, Serial, Size, Transform,
     },
@@ -77,34 +85,57 @@ pub struct XWaylandState {
 
 fn xrdb_thread(rx: Receiver<(String, u32)>, display: u32) {
     while let Ok((cursor_theme, cursor_size)) = rx.recv() {
-        if let Ok(mut child) = std::process::Command::new("xrdb")
-            .arg("-merge")
-            .env("DISPLAY", format!(":{}", display))
-            .stdin(Stdio::piped())
-            .spawn()
-        {
-            let resources = format!(
-                "Xcursor.theme: {}\nXcursor.size: {}\n",
-                cursor_theme, cursor_size,
-            );
-            if let Some(mut stdin) = child.stdin.take()
-                && let Err(err) = stdin.write_all(resources.as_bytes())
-            {
-                warn!("Failed to update xresources: {}", err);
-            }
-            match child.wait() {
-                Ok(code) if code.success() => {}
-                Ok(code) => {
-                    warn!("xrdb failed with code: {}", code);
-                }
-                Err(err) => {
-                    warn!("Failed to wait for child: {}", err);
-                }
-            }
-        } else {
-            warn!("`xrdb` not found, cannot update Xresources.");
+        if let Err(err) = merge_xresources(display, &cursor_theme, cursor_size) {
+            warn!("Failed to update xresources: {}", err);
         }
     }
+}
+
+fn merge_xresources(display: u32, cursor_theme: &str, cursor_size: u32) -> anyhow::Result<()> {
+    let (conn, _) = x11rb::connect(Some(&format!(":{}", display)))?;
+    let root = conn.setup().roots[0].root;
+    let property = conn
+        .get_property(
+            false,
+            root,
+            AtomEnum::RESOURCE_MANAGER,
+            AtomEnum::STRING,
+            0,
+            u32::MAX,
+        )?
+        .reply()?;
+
+    let mut resources = BTreeMap::new();
+    for line in property.value.split(|&byte| byte == b'\n') {
+        if !line.starts_with(b"!")
+            && let Some(colon) = line.iter().position(|&byte| byte == b':')
+        {
+            resources.insert(
+                line[..colon].trim_ascii(),
+                line[colon + 1..].trim_ascii_start(),
+            );
+        }
+    }
+    let cursor_size = cursor_size.to_string();
+    resources.insert(b"Xcursor.theme".as_slice(), cursor_theme.as_bytes());
+    resources.insert(b"Xcursor.size".as_slice(), cursor_size.as_bytes());
+
+    let mut value = Vec::new();
+    for (name, resource) in resources {
+        value.extend_from_slice(name);
+        value.extend_from_slice(b":\t");
+        value.extend_from_slice(resource);
+        value.push(b'\n');
+    }
+    conn.change_property8(
+        PropMode::REPLACE,
+        root,
+        AtomEnum::RESOURCE_MANAGER,
+        AtomEnum::STRING,
+        &value,
+    )?
+    .check()?;
+    Ok(())
 }
 
 impl State {
