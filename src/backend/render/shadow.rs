@@ -12,7 +12,7 @@ use smithay::{
 };
 
 use crate::{
-    backend::render::element::AsGlowRenderer,
+    backend::render::{element::AsGlowRenderer, hollow::HollowShaderElement},
     shell::element::CosmicMappedKey,
     utils::prelude::{Local, RectLocalExt},
 };
@@ -28,7 +28,7 @@ pub struct ShadowParameters {
     radius: [u8; 4],
     dark_mode: bool,
 }
-type ShadowCache = RefCell<HashMap<CosmicMappedKey, (ShadowParameters, PixelShaderElement)>>;
+type ShadowCache = RefCell<HashMap<CosmicMappedKey, (ShadowParameters, HollowShaderElement)>>;
 
 impl ShadowShader {
     pub fn get<R: AsGlowRenderer>(renderer: &R) -> GlesPixelProgram {
@@ -49,7 +49,7 @@ impl ShadowShader {
         alpha: f32,
         scale: f64,
         dark_mode: bool,
-    ) -> PixelShaderElement {
+    ) -> HollowShaderElement {
         let params = ShadowParameters {
             geo,
             scale,
@@ -177,7 +177,18 @@ impl ShadowShader {
                 Kind::Unspecified,
             );
 
-            cache.insert(key.clone(), (params, element));
+            // Skip the part of the shadow that sits under the window, except near its rounded corners.
+            let m = win_radius.iter().copied().fold(0., f64::max) + 1.;
+            let insets = [
+                window_geo.loc.x + m,
+                window_geo.loc.y + m,
+                shader_size.w - window_geo.loc.x - window_geo.size.w + m,
+                shader_size.h - window_geo.loc.y - window_geo.size.h + m,
+            ];
+            cache.insert(
+                key.clone(),
+                (params, HollowShaderElement::new(element, insets)),
+            );
         }
 
         cache.get(&key).unwrap().1.clone()

@@ -18,15 +18,15 @@ use smithay::{
     output::Output,
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel,
-        wayland_server::protocol::{wl_output::WlOutput, wl_seat::WlSeat},
+        wayland_server::protocol::{wl_output::WlOutput, wl_seat::WlSeat, wl_surface::WlSurface},
     },
     utils::{Logical, Point, Serial},
     wayland::{
-        compositor::with_states,
+        compositor::{add_blocker, with_states},
         seat::WaylandFocus,
         shell::xdg::{
-            PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface, XdgShellHandler,
-            XdgShellState,
+            Configure, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface,
+            XdgShellHandler, XdgShellState,
             dialog::{ToplevelDialogHint, XdgDialogHandler},
         },
     },
@@ -44,6 +44,26 @@ pub type PopupGrabData = Cell<Option<PopupGrab<State>>>;
 impl XdgShellHandler for State {
     fn xdg_shell_state(&mut self) -> &mut XdgShellState {
         &mut self.common.xdg_shell_state
+    }
+
+    fn ack_configure(&mut self, surface: WlSurface, configure: Configure) {
+        let Configure::Toplevel(configure) = configure else {
+            return;
+        };
+
+        let blockers = self
+            .common
+            .shell
+            .read()
+            .workspaces
+            .spaces()
+            .flat_map(|w| w.tiling_layer.blockers_for(&surface, configure.serial))
+            .cloned()
+            .collect::<Vec<_>>();
+
+        for blocker in blockers {
+            add_blocker(&surface, blocker);
+        }
     }
 
     fn new_toplevel(&mut self, surface: ToplevelSurface) {

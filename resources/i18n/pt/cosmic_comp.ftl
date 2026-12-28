@@ -26,3 +26,6 @@ window-menu-resize-edge-left = Esquerda
 window-menu-resize-edge-right = Direita
 window-menu-resize-edge-bottom = Baixo
 window-menu-fullscreen = Ecrã inteiro
+xwayland-ei-allow = Permitir
+xwayland-ei-deny = Negar
+xwayland-ei-remember = Lembrar a minha escolha

@@ -30,5 +30,5 @@ xwayland-ei-title = Разрешить эмуляцию ввода?
 xwayland-ei-body = Приложение X11, представляющееся как «{ $app }», хочет управлять клавиатурой и курсором.
 xwayland-ei-body-unnamed = Приложение X11 хочет управлять клавиатурой и курсором.
 xwayland-ei-allow = Разрешить
-xwayland-ei-deny = Отклонить
+xwayland-ei-deny = Запретить
 xwayland-ei-remember = Запомнить мой выбор

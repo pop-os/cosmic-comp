@@ -1,4 +1,5 @@
 use super::window::{Focus, RESIZE_BORDER};
+use crate::backend::render::hollow::HollowShaderElement;
 use crate::{
     backend::render::{
         IndicatorShader, Key, Usage, cursor::CursorState, element::AsGlowRenderer,
@@ -43,7 +44,6 @@ use smithay::{
         renderer::{
             ImportAll, ImportMem, Renderer,
             element::{Element, Id as RendererId, Kind, RenderElement, UnderlyingStorage},
-            gles::element::PixelShaderElement,
             glow::GlowRenderer,
             utils::{CommitCounter, DamageSet, OpaqueRegions},
         },
@@ -122,6 +122,7 @@ pub struct CosmicStackInternal {
     scroll_to_focus: bool,
     // Child window with keyboard focus
     previous_keyboard: Option<WeakCosmicSurface>,
+    active_modifiers: ModifiersState,
     pointer_entered: Option<Focus>,
     touch_serial: u32,
     tablet_serial: u32,
@@ -161,6 +162,13 @@ impl CosmicStackInternal {
                 seat,
                 data,
                 Vec::new(), /* TODO */
+                serial,
+            );
+            KeyboardTarget::modifiers(
+                &self.windows[self.active],
+                seat,
+                data,
+                self.active_modifiers,
                 serial,
             );
             self.previous_keyboard = Some(self.windows[self.active].downgrade());
@@ -204,6 +212,7 @@ impl CosmicStack {
                 previous_index: None,
                 scroll_to_focus: false,
                 previous_keyboard: None,
+                active_modifiers: ModifiersState::default(),
                 pointer_entered: None,
                 touch_serial: 0,
                 tablet_serial: 0,
@@ -690,11 +699,11 @@ impl CosmicStack {
 
             let mut geo = SpaceElement::geometry(&p.windows[p.active]).to_f64();
             geo.size.h += TAB_HEIGHT as f64;
+            // Scale before clamping, like windows do, so a scaled-up shadow still fits its tile.
+            geo = geo.upscale(scale);
             if let Some(max_size) = max_size {
                 geo.size = geo.size.clamp(Size::default(), max_size.to_f64());
             }
-
-            geo = geo.upscale(scale);
             geo.loc += location.to_f64().to_logical(output_scale);
 
             let window_key =
@@ -774,16 +783,23 @@ impl CosmicStack {
 
             if !maximized {
                 let (r, g, b, a) = p.theme.cosmic().bg_divider().into_components();
-                push_above(CosmicStackRenderElement::Border(IndicatorShader::element(
-                    renderer,
-                    Key::Window(Usage::Border, window_key.clone()),
-                    geo.to_i32_round().as_local(),
-                    1,
-                    radii.unwrap_or([0; 4]),
-                    a * alpha,
-                    scale.x,
-                    [r, g, b],
-                )));
+                let radii = radii.unwrap_or([0; 4]);
+                push_above(CosmicStackRenderElement::Border(
+                    HollowShaderElement::outline(
+                        IndicatorShader::element(
+                            renderer,
+                            Key::Window(Usage::Border, window_key.clone()),
+                            geo.to_i32_round().as_local(),
+                            1,
+                            radii,
+                            a * alpha,
+                            scale.x,
+                            [r, g, b],
+                        ),
+                        1,
+                        radii,
+                    ),
+                ));
             };
 
             let radii = radii.map(|[_, _, c, d]| [0, 0, c, d]);
@@ -1516,6 +1532,7 @@ impl KeyboardTarget<State> for CosmicStack {
             if !p.group_focused {
                 KeyboardTarget::modifiers(&p.windows[p.active], seat, data, modifiers, serial)
             }
+            p.active_modifiers = modifiers;
         })
     }
 }
@@ -1973,8 +1990,8 @@ impl TabletToolTarget<State> for CosmicStack {
 
 pub enum CosmicStackRenderElement<R: Renderer + ImportAll + ImportMem> {
     Header(IcedRenderElement<R>),
-    Shadow(PixelShaderElement),
-    Border(PixelShaderElement),
+    Shadow(HollowShaderElement),
+    Border(HollowShaderElement),
     Window(SurfaceRenderElement<R>),
 }
 
