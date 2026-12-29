@@ -686,6 +686,9 @@ fn surface_thread(
                 if crate::utils::env::bool_var("COSMIC_DISABLE_OVERLAY_SCANOUT").unwrap_or(false) {
                     flags.remove(FrameFlags::ALLOW_OVERLAY_PLANE_SCANOUT);
                 }
+                if crate::utils::env::bool_var("COSMIC_DISABLE_CURSOR_SCANOUT").unwrap_or(false) {
+                    flags.remove(FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT);
+                }
 
                 if flag {
                     state.frame_flags.insert(flags);
@@ -768,9 +771,15 @@ impl SurfaceThreadState {
 
         if crate::utils::env::bool_var("COSMIC_DISABLE_DIRECT_SCANOUT").unwrap_or(false) {
             self.frame_flags.remove(FrameFlags::ALLOW_SCANOUT);
-        } else if crate::utils::env::bool_var("COSMIC_DISABLE_OVERLAY_SCANOUT").unwrap_or(false) {
-            self.frame_flags
-                .remove(FrameFlags::ALLOW_OVERLAY_PLANE_SCANOUT);
+        } else {
+            if crate::utils::env::bool_var("COSMIC_DISABLE_OVERLAY_SCANOUT").unwrap_or(false) {
+                self.frame_flags
+                    .remove(FrameFlags::ALLOW_OVERLAY_PLANE_SCANOUT);
+            }
+            if crate::utils::env::bool_var("COSMIC_DISABLE_CURSOR_SCANOUT").unwrap_or(false) {
+                self.frame_flags
+                    .remove(FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT);
+            }
         }
         self.compositor = Some(compositor);
     }
