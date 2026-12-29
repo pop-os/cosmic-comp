@@ -280,7 +280,8 @@ impl Timings {
     }
 
     pub fn next_presentation_time(&self, clock: &Clock<Monotonic>) -> Duration {
-        let mut now = clock.now().into();
+        let real_now: Duration = clock.now().into();
+        let mut now = real_now;
 
         let Some(refresh_interval_ns) = self.refresh_interval_ns else {
             return Duration::ZERO;
@@ -321,7 +322,7 @@ impl Timings {
         if self.vrr && to_next_ns > refresh_interval_ns {
             Duration::ZERO
         } else {
-            last_presentation_time + Duration::from_nanos(to_next_ns) - now
+            (last_presentation_time + Duration::from_nanos(to_next_ns)).saturating_sub(real_now)
         }
     }
 
