@@ -50,7 +50,8 @@ use cosmic::config::CosmicTk;
 pub use cosmic_comp_config::EdidProduct;
 use cosmic_comp_config::{
     ActivationPolicy, AppearanceConfig, CosmicCompConfig, CursorHideConfig, DecorationPreference,
-    KeyboardConfig, TileBehavior, XkbConfig, XwaylandDescaling, XwaylandEavesdropping, ZoomConfig,
+    KeyboardConfig, NumlockState, TileBehavior, XkbConfig, XwaylandDescaling,
+    XwaylandEavesdropping, ZoomConfig,
     input::{DeviceState as InputDeviceState, InputConfig, TouchpadOverride},
     output::comp::{
         OutputConfig, OutputInfo, OutputState, OutputsConfig, TransformDef, load_outputs,
@@ -872,7 +873,48 @@ fn config_changed(config: cosmic_config::Config, keys: Vec<String>, state: &mut 
             }
             "keyboard_config" => {
                 let value = get_config::<KeyboardConfig>(&config, "keyboard_config");
+                let numlock_changed = state
+                    .common
+                    .config
+                    .cosmic_conf
+                    .keyboard_config
+                    .numlock_state
+                    != value.numlock_state;
                 state.common.config.cosmic_conf.keyboard_config = value;
+
+                // Apply an explicit on/off preference immediately when it changes, so that
+                // clients rewriting this config at runtime (e.g. cosmic-greeter switching
+                // between users) take effect without restarting the compositor.
+                let desired_numlock = match state
+                    .common
+                    .config
+                    .cosmic_conf
+                    .keyboard_config
+                    .numlock_state
+                {
+                    NumlockState::BootOn if numlock_changed => Some(true),
+                    NumlockState::BootOff if numlock_changed => Some(false),
+                    _ => None,
+                };
+                if let Some(desired) = desired_numlock {
+                    let seats = state
+                        .common
+                        .shell
+                        .read()
+                        .seats
+                        .iter()
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    for seat in &seats {
+                        if let Some(keyboard) = seat.get_keyboard()
+                            && keyboard.modifier_state().num_lock != desired
+                        {
+                            const NUMLOCK_SCANCODE: u32 = 69;
+                            change_modifier_state(&keyboard, NUMLOCK_SCANCODE, state);
+                        }
+                    }
+                }
+
                 let shell = state.common.shell.read();
                 let seat = shell.seats.last_active();
                 state.common.config.dynamic_conf.numlock_mut().last_state =
