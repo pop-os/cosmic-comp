@@ -103,7 +103,7 @@ impl DBusState {
     }
 
     // TODO Lazy async init when we don't have anything blocking main thread
-    async fn session_conn(&self) -> zbus::Result<&zbus::Connection> {
+    pub async fn session_conn(&self) -> zbus::Result<&zbus::Connection> {
         self.0.session_conn.as_ref().map_err(|err| err.clone())
     }
 
