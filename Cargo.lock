@@ -361,7 +361,7 @@ dependencies = [
 [[package]]
 name = "build_helpers"
 version = "0.14.0"
-source = "git+https://github.com/pop-os/libcosmic#dfc68d1e1a1ff39ae4fd61bec570e79700a111dd"
+source = "git+https://github.com/pop-os/libcosmic#ea55b4848667f4ade977f81b302cf72e6a99e9b4"
 dependencies = [
  "cfg_aliases",
 ]
@@ -762,7 +762,7 @@ dependencies = [
 [[package]]
 name = "cosmic-config"
 version = "1.0.0"
-source = "git+https://github.com/pop-os/libcosmic#dfc68d1e1a1ff39ae4fd61bec570e79700a111dd"
+source = "git+https://github.com/pop-os/libcosmic#ea55b4848667f4ade977f81b302cf72e6a99e9b4"
 dependencies = [
  "atomicwrites",
  "calloop",
@@ -783,7 +783,7 @@ dependencies = [
 [[package]]
 name = "cosmic-config-derive"
 version = "1.0.0"
-source = "git+https://github.com/pop-os/libcosmic#dfc68d1e1a1ff39ae4fd61bec570e79700a111dd"
+source = "git+https://github.com/pop-os/libcosmic#ea55b4848667f4ade977f81b302cf72e6a99e9b4"
 dependencies = [
  "quote",
  "syn 3.0.9",
@@ -837,8 +837,8 @@ dependencies = [
 
 [[package]]
 name = "cosmic-settings-config"
-version = "1.11.0"
-source = "git+https://github.com/pop-os/cosmic-settings-daemon#2df041e6e90757782a7884729ae3723e86cee122"
+version = "1.12.0"
+source = "git+https://github.com/pop-os/cosmic-settings-daemon#321d397219818ee8901bfa8e1ce21778f99e67f9"
 dependencies = [
  "cosmic-config",
  "ron",
@@ -850,8 +850,8 @@ dependencies = [
 
 [[package]]
 name = "cosmic-settings-daemon-config"
-version = "1.11.0"
-source = "git+https://github.com/pop-os/cosmic-settings-daemon#2df041e6e90757782a7884729ae3723e86cee122"
+version = "1.12.0"
+source = "git+https://github.com/pop-os/cosmic-settings-daemon#321d397219818ee8901bfa8e1ce21778f99e67f9"
 dependencies = [
  "cosmic-config",
  "cosmic-theme",
@@ -861,7 +861,7 @@ dependencies = [
 [[package]]
 name = "cosmic-settings-daemon-zbus"
 version = "1.0.0"
-source = "git+https://github.com/pop-os/dbus-settings-bindings#6ccc9fbf034220f0142bc907a7d7513b49aba0e1"
+source = "git+https://github.com/pop-os/dbus-settings-bindings#895b6a1015cd82f1f78de4f766584c0f3cbe8200"
 dependencies = [
  "zbus",
 ]
@@ -893,7 +893,7 @@ dependencies = [
 [[package]]
 name = "cosmic-theme"
 version = "1.0.0"
-source = "git+https://github.com/pop-os/libcosmic#dfc68d1e1a1ff39ae4fd61bec570e79700a111dd"
+source = "git+https://github.com/pop-os/libcosmic#ea55b4848667f4ade977f81b302cf72e6a99e9b4"
 dependencies = [
  "almost",
  "configparser",
@@ -1507,7 +1507,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2193,7 +2193,7 @@ dependencies = [
 [[package]]
 name = "iced_core"
 version = "0.14.0"
-source = "git+https://github.com/pop-os/libcosmic#dfc68d1e1a1ff39ae4fd61bec570e79700a111dd"
+source = "git+https://github.com/pop-os/libcosmic#ea55b4848667f4ade977f81b302cf72e6a99e9b4"
 dependencies = [
  "bitflags 2.13.2",
  "build_helpers",
@@ -2228,7 +2228,7 @@ dependencies = [
 [[package]]
 name = "iced_futures"
 version = "0.14.0"
-source = "git+https://github.com/pop-os/libcosmic#dfc68d1e1a1ff39ae4fd61bec570e79700a111dd"
+source = "git+https://github.com/pop-os/libcosmic#ea55b4848667f4ade977f81b302cf72e6a99e9b4"
 dependencies = [
  "futures",
  "iced_core",
@@ -4440,7 +4440,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.4.15",
- "windows-sys 0.59.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4453,7 +4453,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -5115,7 +5115,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6075,7 +6075,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6225,15 +6225,6 @@ name = "windows-sys"
 version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
-dependencies = [
- "windows-targets 0.52.6",
-]
-
-[[package]]
-name = "windows-sys"
-version = "0.59.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
 dependencies = [
  "windows-targets 0.52.6",
 ]
