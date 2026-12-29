@@ -148,3 +148,6 @@ lto = "fat"
 [patch.crates-io]
 smithay = { git = "https://github.com/smithay/smithay.git", rev = "f978275" }
 smithay-egui = { git = "https://github.com/Smithay/smithay-egui.git", rev = "6e541f8" }
+
+[patch.'https://github.com/pop-os/cosmic-settings-daemon']
+cosmic-settings-config = { git = "https://github.com/blakewilliams1/cosmic-settings-daemon/", rev = "16c796e4068d12c0f661028dbe95a23fa05f67b3" }
