@@ -17,7 +17,7 @@ use smithay::{
         compositor::{
             BufferAssignment, CompositorClientState, CompositorHandler, CompositorState,
             SurfaceAttributes, SurfaceData, TraversalAction, add_blocker, add_post_commit_hook,
-            add_pre_commit_hook, with_states, with_surface_tree_downward,
+            add_pre_commit_hook, get_role, with_states, with_surface_tree_downward,
         },
         dmabuf::get_dmabuf,
         drm_syncobj::DrmSyncobjCachedState,
@@ -25,7 +25,8 @@ use smithay::{
         shell::{
             wlr_layer::LayerSurfaceAttributes,
             xdg::{
-                ToplevelSurface, XdgPopupSurfaceRoleAttributes, XdgToplevelSurfaceRoleAttributes,
+                ToplevelSurface, XDG_TOPLEVEL_ROLE, XdgPopupSurfaceRoleAttributes,
+                XdgToplevelSurfaceRoleAttributes,
             },
         },
     },
@@ -334,7 +335,18 @@ impl CompositorHandler for State {
             // ignore, that will affect recompute normally
 
             // if it was a sticky / floating / tiled window
-            // we could unmap, I guess?
+            // hides a toplevel. it may show again so move it to pending
+            if get_role(surface).is_some_and(|role| role == XDG_TOPLEVEL_ROLE) {
+                if let Some(pending) =
+                    shell.unmap_surface(surface, &seat, &mut self.common.toplevel_info_state)
+                    && !shell
+                        .pending_windows
+                        .iter()
+                        .any(|w| w.surface == pending.surface)
+                {
+                    shell.pending_windows.push(pending);
+                }
+            }
 
             // if it was an x11 surface => do nothing, we will get a separate UnmapNotify anyway
         } else {

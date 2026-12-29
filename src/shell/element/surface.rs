@@ -681,6 +681,7 @@ impl CosmicSurface {
 
     pub fn send_configure(&self) -> Option<Serial> {
         match self.0.underlying_surface() {
+            WindowSurface::Wayland(toplevel) if !toplevel.is_initial_configure_sent() => None,
             WindowSurface::Wayland(toplevel) => toplevel.send_pending_configure(),
             WindowSurface::X11(_) => None,
         }
