@@ -1545,7 +1545,7 @@ impl Workspaces {
         self.apply_tile_change(guard, seats);
     }
 
-    pub fn persist(&self, config: &Config) {
+    fn persist(&self, config: &Config) {
         let pinned_workspaces: Vec<PinnedWorkspace> = self
             .sets
             .values()
@@ -1558,6 +1558,19 @@ impl Workspaces {
                 error!(?err, "Failed to update pinned_workspaces key");
             }
         });
+    }
+
+    fn refresh_persist(&mut self, config: &Config) {
+        let mut needs_persist = false;
+        for set in self.sets.values_mut() {
+            for workspace in &mut set.workspaces {
+                needs_persist |= workspace.needs_persist;
+                workspace.needs_persist = false;
+            }
+        }
+        if needs_persist {
+            self.persist(config);
+        }
     }
 }
 
@@ -1647,10 +1660,13 @@ impl Common {
     pub fn refresh(&mut self) {
         self.xdg_activation_state
             .retain_tokens(|_, data| data.timestamp.elapsed() < ACTIVATION_TOKEN_EXPIRE_TIME);
-        self.shell.write().refresh(
+        let mut shell = self.shell.write();
+        shell.refresh(
             &self.xdg_activation_state,
             &mut self.workspace_state.update(),
         );
+        shell.workspaces.refresh_persist(&self.config);
+        drop(shell);
         self.popups.cleanup();
         self.toplevel_info_state.refresh(&self.workspace_state);
         self.refresh_idle_inhibit();

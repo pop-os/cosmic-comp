@@ -168,8 +168,8 @@ impl Default for CosmicCompConfig {
 
 #[derive(Debug, Default, Copy, Clone, PartialEq, Deserialize, Serialize)]
 pub enum TileBehavior {
-    #[default]
     Global,
+    #[default]
     PerWorkspace,
 }
 
