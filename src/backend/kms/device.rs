@@ -427,7 +427,9 @@ impl State {
                     None
                 };
 
-            let (reusable, mut old_state) = device.reuse();
+            let render_node = device.inner.render_node;
+            let (mut reusable, mut old_state) = device.reuse();
+            let leasing_global = reusable.leasing_global.take();
 
             match TryInto::<OwnedFd>::try_into(old_state.fd) {
                 Ok(fd) => {
@@ -440,14 +442,37 @@ impl State {
                 }
             };
 
-            let mut new_device = Device::new(
+            let mut new_device = match Device::new(
                 dev,
                 path,
                 &mut backend.session,
                 &mut self.common,
                 dh,
                 Some(reusable),
-            )?;
+            ) {
+                Ok(device) => device,
+                Err(err) => {
+                    if let Some(mut leasing_global) = leasing_global {
+                        leasing_global.disable_global::<State>();
+                    }
+                    backend
+                        .primary_node
+                        .write()
+                        .unwrap()
+                        .take_if(|node| *node == render_node);
+                    self.common
+                        .output_configuration_state
+                        .remove_heads(old_state.outputs.values());
+                    for output in old_state.outputs.values() {
+                        self.common.remove_output(output);
+                    }
+                    if let Err(err) = backend.refresh_used_devices() {
+                        warn!(?err, "Failed to re-create graphics contexts");
+                    }
+                    return Err(err.into());
+                }
+            };
+            new_device.inner.leasing_global = leasing_global;
 
             if let Some(guard) = syncobj_guard {
                 let import_device = new_device.drm.device().device_fd().clone();
@@ -459,7 +484,13 @@ impl State {
                 }
             }
 
-            let connectors = new_device.enumerate_surfaces()?.added;
+            let connectors = match new_device.enumerate_surfaces() {
+                Ok(changes) => changes.added,
+                Err(err) => {
+                    warn!(?err, "Failed to enumerate connectors of {}", path.display());
+                    Vec::new()
+                }
+            };
             let mut outputs_added = Vec::new();
             let mut w = self.common.shell.read().global_space().size.w as u32;
 
@@ -491,19 +522,24 @@ impl State {
                             false
                         } else {
                             let loc = output.current_location();
-                            populate_modes(
+                            let modes = populate_modes(
                                 new_device.drm.device_mut(),
                                 &output,
                                 conn,
                                 true,
                                 (loc.x as u32, loc.y as u32),
                             )
-                            .with_context(|| "Failed to enumerate connector modes")?;
+                            .inspect_err(|err| warn!(?err, "Failed to enumerate connector modes"))
+                            .is_ok();
 
-                            if let Some(crtc) = maybe_crtc {
-                                drm_helpers::clear_gamma(new_device.drm.device(), crtc)
-                                    .with_context(|| "Failed to set property GAMMA_LUT")?;
-
+                            if modes
+                                && let Some(crtc) = maybe_crtc
+                                && drm_helpers::clear_gamma(new_device.drm.device(), crtc)
+                                    .inspect_err(|err| {
+                                        warn!(?err, ?crtc, "Failed to set property GAMMA_LUT")
+                                    })
+                                    .is_ok()
+                            {
                                 match Surface::new(
                                     &output,
                                     crtc,
