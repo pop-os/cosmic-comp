@@ -6,7 +6,7 @@ use crate::{
     shell::{Devices, SeatExt},
     state::{BackendData, Common},
     utils::prelude::*,
-    wayland::protocols::drm::WlDrmState,
+    wayland::{handlers::image_copy_capture::mark_output_changed, protocols::drm::WlDrmState},
 };
 use anyhow::{Context, Result, anyhow};
 use cosmic_comp_config::output::comp::OutputConfig;
@@ -449,6 +449,7 @@ pub fn init_backend(
                     output.set_preferred(mode);
                     layer_map_for_output(output).arrange();
                     state.common.output_configuration_state.update();
+                    mark_output_changed(output);
                     surface.dirty = true;
                     if !surface.pending {
                         surface.render.ping();
@@ -544,7 +545,7 @@ impl State {
         self.process_input_event(event, crate::input::InputBackendId::Normal);
         // TODO actually figure out the output
         for output in self.common.shell.read().outputs() {
-            self.backend.x11().schedule_render(output);
+            self.backend.schedule_render(output);
         }
     }
 }

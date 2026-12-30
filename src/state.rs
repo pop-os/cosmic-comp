@@ -15,7 +15,10 @@ use crate::{
     },
     utils::prelude::OutputExt,
     wayland::{
-        handlers::{data_device::get_dnd_icon, image_copy_capture::SessionHolder},
+        handlers::{
+            data_device::get_dnd_icon,
+            image_copy_capture::{SessionHolder, mark_output_changed, mark_output_rendered},
+        },
         protocols::{
             a11y::A11yState,
             corner_radius::CornerRadiusState,
@@ -399,6 +402,13 @@ impl BackendData {
     }
 
     pub fn schedule_render(&mut self, output: &Output) {
+        // Do this for every backend, even if they don't need to be told to render
+        mark_output_changed(output);
+        self.schedule_frame(output);
+    }
+
+    /// Schedule a render without anything on the output having changed
+    pub fn schedule_frame(&mut self, output: &Output) {
         match self {
             BackendData::Winit(_) => {} // We cannot do this on the winit backend.
             // Winit has a very strict render-loop and skipping frames breaks atleast the wayland winit-backend.
@@ -621,6 +631,7 @@ impl LockedBackend<'_> {
         std::mem::drop(shell_ref);
 
         for output in active_outputs {
+            mark_output_changed(&output);
             match self {
                 LockedBackend::Winit(_) => {} // We cannot do this on the winit backend.
                 // Winit has a very strict render-loop and skipping frames breaks atleast the wayland winit-backend.
@@ -1333,8 +1344,51 @@ impl Common {
         }
     }
 
+    /// If a captured window is still waiting for a frame callback from [`Self::send_frames`].
+    ///
+    /// Commits of invisible windows don't cause a render, and `send_frames` skips windows it
+    /// sent a callback to too recently. So without rendering again they would stop updating.
+    pub fn captured_window_awaits_frame(&self, output: &Output) -> bool {
+        // NOTE: Keep in sync with the windows throttled by `SCREENCOPY_THROTTLE` in `send_frames`
+        fn is_captured(session_holder: &impl SessionHolder) -> bool {
+            !session_holder.sessions().is_empty() || !session_holder.cursor_sessions().is_empty()
+        }
+        let awaits_frame =
+            |window: &CosmicSurface| is_captured(window) && window.awaits_frame_callback();
+
+        let shell = self.shell.read();
+        let Some(set) = shell.workspaces.sets.get(output) else {
+            return false;
+        };
+        let active = shell.active_space(output).map(|w| w.handle);
+
+        set.sticky_layer
+            .mapped()
+            .any(|mapped| mapped.windows().any(|(window, _)| awaits_frame(&window)))
+            || set.workspaces.iter().any(|space| {
+                let space_captured = Some(space.handle) != active && is_captured(space);
+                let awaits_frame = |window: &CosmicSurface| {
+                    (space_captured || is_captured(window)) && window.awaits_frame_callback()
+                };
+                space
+                    .get_fullscreen(shell.seats.last_active())
+                    .is_some_and(|fs| awaits_frame(&fs.surface))
+                    || space
+                        .mapped()
+                        .any(|mapped| mapped.windows().any(|(window, _)| awaits_frame(&window)))
+            })
+            || set.workspaces.iter().any(|space| {
+                space
+                    .minimized_windows
+                    .iter()
+                    .any(|m| m.windows().any(|window| awaits_frame(&window)))
+            })
+    }
+
     #[profiling::function]
     pub fn send_frames(&self, output: &Output, sequence: Option<usize>) {
+        mark_output_rendered(output);
+
         // NOTE: Keep in sync with surface iteration in `render_input_order_internal`
 
         let time = self.clock.now();

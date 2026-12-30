@@ -30,7 +30,10 @@ use wayland::protocols::{
     keyboard_layout::KeyboardLayoutState, overlap_notify::OverlapNotifyState,
 };
 
-use crate::wayland::handlers::compositor::client_compositor_state;
+use crate::wayland::handlers::{
+    compositor::client_compositor_state,
+    image_copy_capture::{mark_workspaces_changed, update_pending_frames},
+};
 
 use clap_lex::RawArgs;
 
@@ -226,6 +229,22 @@ pub fn run(hooks: crate::hooks::Hooks) -> Result<(), Box<dyn Error>> {
             }
         }
 
+        update_pending_frames(state);
+        if !state.common.image_copy_capture_state.sessions().is_empty() {
+            let outputs = state
+                .common
+                .shell
+                .read()
+                .outputs()
+                .cloned()
+                .collect::<Vec<_>>();
+            for output in outputs {
+                if state.common.captured_window_awaits_frame(&output) {
+                    state.backend.schedule_frame(&output);
+                }
+            }
+        }
+
         // send out events
         let _ = state.common.display_handle.flush_clients();
 
@@ -370,6 +389,8 @@ fn refresh(state: &mut State) {
     }
 
     state.common.refresh();
+    // Catches changes to workspaces, that don't schedule a render, like moving invisible windows
+    mark_workspaces_changed(&state.common.image_copy_capture_state);
     {
         let shell = state.common.shell.read();
         for seat in shell.seats.iter() {

@@ -15,7 +15,6 @@ use crate::{
     backend::{
         kms::render::gles::GbmGlowBackend,
         render::{
-            element::DamageElement,
             shadow::{SHADOW_SHADER, ShadowShader},
             wayland::{
                 SurfaceRenderElement,
@@ -78,9 +77,7 @@ use smithay::{
     desktop::utils::bbox_from_surface_tree,
     input::Seat,
     output::{Output, OutputModeSource, OutputNoMode},
-    utils::{
-        IsAlive, Logical, Monotonic, Physical, Point, Rectangle, Scale, Size, Time, Transform,
-    },
+    utils::{IsAlive, Monotonic, Physical, Point, Rectangle, Scale, Size, Time, Transform},
     wayland::{compositor::with_states, dmabuf::get_dmabuf, session_lock::LockSurface},
 };
 
@@ -1280,7 +1277,6 @@ where
                     &mut target,
                     &mut state.damage_tracker,
                     1,
-                    None,
                     shell,
                     zoom_state.as_ref(),
                     now,
@@ -1384,7 +1380,6 @@ where
             target,
             damage_tracker,
             age,
-            None,
             shell,
             zoom_state.as_ref(),
             now,
@@ -1404,7 +1399,9 @@ where
                     session.user_data().get::<SessionData>().unwrap(),
                     frame,
                     output.current_transform(),
-                    |buffer, renderer, offscreen, _dt, source_dt, age, additional_damage| {
+                    // Rendering the output already waits for something to change
+                    false,
+                    |buffer, renderer, offscreen, _dt, source_dt, age, additional_damage, _| {
                         let transform = output.current_transform();
                         let mode_size = output
                             .current_mode()
@@ -1493,12 +1490,12 @@ where
 
                         let buffers = render_element_buffers(renderer, &elements);
 
-                        Ok(RenderedCapture {
+                        Ok(Some(RenderedCapture {
                             rendered: !blit_damage.is_empty(),
                             source_damage,
                             sync,
                             buffers,
-                        })
+                        }))
                     },
                 )? {
                     pending_image_copy_data.send_success_when_ready(
@@ -1522,7 +1519,6 @@ pub fn render_workspace<'d, R>(
     target: &mut R::Framebuffer<'_>,
     damage_tracker: &'d mut OutputDamageTracker,
     age: usize,
-    additional_damage: Option<Vec<Rectangle<i32, Logical>>>,
     shell: &Arc<parking_lot::RwLock<Shell>>,
     zoom_level: Option<&ZoomState>,
     now: Time<Monotonic>,
@@ -1539,19 +1535,7 @@ where
     CosmicMappedRenderElement<R>: RenderElement<R>,
     WorkspaceRenderElement<R>: RenderElement<R>,
 {
-    let mut elements: Vec<CosmicElement<R>> = if let Some(additional_damage) = additional_damage {
-        let output_geo = output.geometry().to_local(output).as_logical();
-        additional_damage
-            .into_iter()
-            .filter_map(|rect| rect.intersection(output_geo))
-            .map(DamageElement::new)
-            .map(CosmicElement::from)
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    elements.extend(workspace_elements(
+    let elements = workspace_elements(
         gpu,
         renderer,
         shell,
@@ -1563,7 +1547,7 @@ where
         cursor_mode,
         element_filter,
         None,
-    )?);
+    )?;
 
     let res = damage_tracker.render_output(
         renderer,
