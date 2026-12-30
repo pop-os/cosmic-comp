@@ -15,7 +15,6 @@ use crate::{
     backend::{
         kms::render::gles::GbmGlowBackend,
         render::{
-            element::DamageElement,
             shadow::{SHADOW_SHADER, ShadowShader},
             wayland::{
                 SurfaceRenderElement,
@@ -41,7 +40,8 @@ use crate::{
             corner_radius::{pad_rect, surface_corners, surface_padding},
             data_device::get_dnd_icon,
             image_copy_capture::{
-                FrameHolder, SessionData, render_element_buffers, render_session,
+                FrameHolder, RenderedCapture, SessionData, client_damage_to_physical,
+                render_element_buffers, render_session, source_damage, union_damage,
             },
         },
         protocols::workspace::WorkspaceHandle,
@@ -77,9 +77,7 @@ use smithay::{
     desktop::utils::bbox_from_surface_tree,
     input::Seat,
     output::{Output, OutputModeSource, OutputNoMode},
-    utils::{
-        IsAlive, Logical, Monotonic, Physical, Point, Rectangle, Scale, Size, Time, Transform,
-    },
+    utils::{IsAlive, Monotonic, Physical, Point, Rectangle, Scale, Size, Time, Transform},
     wayland::{compositor::with_states, dmabuf::get_dmabuf, session_lock::LockSurface},
 };
 
@@ -1279,7 +1277,6 @@ where
                     &mut target,
                     &mut state.damage_tracker,
                     1,
-                    None,
                     shell,
                     zoom_state.as_ref(),
                     now,
@@ -1383,7 +1380,6 @@ where
             target,
             damage_tracker,
             age,
-            None,
             shell,
             zoom_state.as_ref(),
             now,
@@ -1396,64 +1392,65 @@ where
     };
 
     match result {
-        Ok((res, mut elements)) => {
+        Ok((res, elements)) => {
             for (session, frame) in output.take_pending_frames() {
                 if let Some(pending_image_copy_data) = render_session(
                     renderer,
                     session.user_data().get::<SessionData>().unwrap(),
                     frame,
                     output.current_transform(),
-                    |buffer, renderer, offscreen, dt, age, additional_damage| {
-                        let old_len = if !additional_damage.is_empty() {
-                            let area = output
-                                .current_mode()
-                                .ok_or(RenderError::OutputNoMode(OutputNoMode))
-                                .map(
-                                    |mode| {
-                                        mode.size
-                                            .to_logical(1)
-                                            .to_buffer(1, Transform::Normal)
-                                            .to_f64()
-                                    }, /* TODO: Mode is Buffer..., why is this Physical in the first place */
-                                )?;
+                    // Rendering the output already waits for something to change
+                    false,
+                    |buffer, renderer, offscreen, _dt, source_dt, age, additional_damage, _| {
+                        let transform = output.current_transform();
+                        let mode_size = output
+                            .current_mode()
+                            .ok_or(RenderError::OutputNoMode(OutputNoMode))?
+                            .size;
+                        /* TODO: Mode is Buffer..., why is this Physical in the first place */
+                        let buffer_size = mode_size.to_logical(1).to_buffer(1, Transform::Normal);
 
-                            let old_len = elements.len();
-                            let additional_damage_elements: Vec<_> = additional_damage
-                                .into_iter()
-                                .map(|rect| {
-                                    rect.to_f64()
-                                        .to_logical(
-                                            output.current_scale().fractional_scale(),
-                                            output.current_transform(),
-                                            &area,
-                                        )
-                                        .to_i32_round()
-                                })
-                                .map(DamageElement::new)
-                                .collect();
-                            dt.damage_output(age, &additional_damage_elements)?;
-
-                            Some(old_len)
+                        let source_damage = source_damage(source_dt, &elements)?;
+                        let blit_damage = if age == 0 {
+                            vec![Rectangle::from_size(
+                                transform.invert().transform_size(mode_size),
+                            )]
                         } else {
-                            None
+                            union_damage(
+                                &source_damage,
+                                client_damage_to_physical(
+                                    additional_damage,
+                                    transform,
+                                    buffer_size,
+                                ),
+                            )
                         };
-
-                        let res = dt.damage_output(age, &elements)?;
-
-                        if let Some(old_len) = old_len {
-                            elements.truncate(old_len);
-                        }
 
                         let mut sync = SyncPoint::default();
 
-                        if let (Some(damage), _) = &res {
+                        if !blit_damage.is_empty() {
+                            // Blitting ignores the transform, so convert to how the buffer is laid out
+                            let blit_rects = blit_damage
+                                .iter()
+                                .map(|rect| {
+                                    rect.to_logical(1)
+                                        .to_buffer(
+                                            1,
+                                            transform.invert(),
+                                            &buffer_size.to_logical(1, transform),
+                                        )
+                                        .to_logical(1, Transform::Normal, &buffer_size)
+                                        .to_physical(1)
+                                })
+                                .collect::<Vec<_>>();
+
                             // TODO: On Vulkan, may need to combine sync points instead of just using latest?
                             let blit_to_buffer =
                                 |renderer: &mut R, blit_from: &mut R::Framebuffer<'_>| {
                                     if let Ok(dmabuf) = get_dmabuf(buffer) {
                                         let mut dmabuf_clone = dmabuf.clone();
                                         let mut fb = renderer.bind(&mut dmabuf_clone)?;
-                                        for rect in damage.iter() {
+                                        for rect in blit_rects.iter() {
                                             sync = renderer.blit(
                                                 blit_from,
                                                 &mut fb,
@@ -1465,7 +1462,7 @@ where
                                     } else {
                                         let fb = offscreen
                                             .expect("shm buffers should have offscreen target");
-                                        for rect in damage.iter() {
+                                        for rect in blit_rects.iter() {
                                             sync = renderer.blit(
                                                 blit_from,
                                                 fb,
@@ -1493,14 +1490,12 @@ where
 
                         let buffers = render_element_buffers(renderer, &elements);
 
-                        Ok((
-                            RenderOutputResult {
-                                damage: res.0,
-                                sync,
-                                states: res.1,
-                            },
+                        Ok(Some(RenderedCapture {
+                            rendered: !blit_damage.is_empty(),
+                            source_damage,
+                            sync,
                             buffers,
-                        ))
+                        }))
                     },
                 )? {
                     pending_image_copy_data.send_success_when_ready(
@@ -1524,7 +1519,6 @@ pub fn render_workspace<'d, R>(
     target: &mut R::Framebuffer<'_>,
     damage_tracker: &'d mut OutputDamageTracker,
     age: usize,
-    additional_damage: Option<Vec<Rectangle<i32, Logical>>>,
     shell: &Arc<parking_lot::RwLock<Shell>>,
     zoom_level: Option<&ZoomState>,
     now: Time<Monotonic>,
@@ -1541,19 +1535,7 @@ where
     CosmicMappedRenderElement<R>: RenderElement<R>,
     WorkspaceRenderElement<R>: RenderElement<R>,
 {
-    let mut elements: Vec<CosmicElement<R>> = if let Some(additional_damage) = additional_damage {
-        let output_geo = output.geometry().to_local(output).as_logical();
-        additional_damage
-            .into_iter()
-            .filter_map(|rect| rect.intersection(output_geo))
-            .map(DamageElement::new)
-            .map(CosmicElement::from)
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    elements.extend(workspace_elements(
+    let elements = workspace_elements(
         gpu,
         renderer,
         shell,
@@ -1565,7 +1547,7 @@ where
         cursor_mode,
         element_filter,
         None,
-    )?);
+    )?;
 
     let res = damage_tracker.render_output(
         renderer,

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::{shell::grabs::SeatMoveGrabState, state::ClientState, utils::prelude::*};
+use crate::{
+    shell::grabs::SeatMoveGrabState, state::ClientState, utils::prelude::*,
+    wayland::handlers::image_copy_capture::mark_surface_changed,
+};
 use calloop::Interest;
 use smithay::{
     backend::{
@@ -271,6 +274,13 @@ impl CompositorHandler for State {
         let mapped = self.send_initial_configure_and_map(surface);
 
         let mut shell = self.common.shell.write();
+
+        mark_surface_changed(
+            &self.common.image_copy_capture_state,
+            &self.common.popups,
+            &shell,
+            surface,
+        );
 
         // schedule a new render
         if let Some(output) = shell.visible_output_for_surface(surface) {

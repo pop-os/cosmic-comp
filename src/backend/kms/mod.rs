@@ -279,7 +279,7 @@ fn init_libinput(
         state.process_input_event(event, crate::input::InputBackendId::Normal);
 
         for output in state.common.shell.read().outputs() {
-            state.backend.kms().schedule_render(output);
+            state.backend.schedule_render(output);
         }
     })
     .map_err(|err| err.error)

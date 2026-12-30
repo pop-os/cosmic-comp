@@ -16,12 +16,15 @@ use smithay::{
             utils::with_renderer_surface_state,
         },
     },
-    desktop::space::SpaceElement,
+    desktop::{PopupManager, space::SpaceElement},
     input::{Seat, pointer::PointerHandle},
     output::Output,
-    reexports::wayland_server::protocol::{wl_pointer::WlPointer, wl_shm::Format as ShmFormat},
-    utils::{Buffer as BufferCoords, Point, Rectangle, Size, Transform},
+    reexports::wayland_server::protocol::{
+        wl_pointer::WlPointer, wl_shm::Format as ShmFormat, wl_surface::WlSurface,
+    },
+    utils::{Buffer as BufferCoords, IsAlive, Point, Rectangle, Size, Transform},
     wayland::{
+        compositor::get_parent,
         dmabuf::get_dmabuf,
         image_capture_source::ImageCaptureSource,
         image_copy_capture::{
@@ -39,14 +42,20 @@ use crate::{
     utils::prelude::{
         OutputExt, PointExt, PointGlobalExt, PointLocalExt, RectExt, RectLocalExt, SeatExt,
     },
-    wayland::protocols::image_capture_source::ImageCaptureSourceKind,
+    wayland::{
+        handlers::xdg_shell::popup::get_popup_toplevel,
+        protocols::image_capture_source::ImageCaptureSourceKind,
+    },
 };
 
 mod render;
 mod user_data;
 pub use self::render::*;
 use self::user_data::*;
-pub use self::user_data::{FrameHolder, ImageCopySessions, SessionData, SessionHolder};
+pub use self::user_data::{
+    FrameHolder, ImageCopySessions, SessionData, SessionHolder, mark_output_changed,
+    mark_output_rendered,
+};
 
 fn default_cursor_size() -> Size<i32, BufferCoords> {
     Size::new(64, 64)
@@ -348,6 +357,12 @@ impl ImageCopyCaptureHandler for State {
     }
 
     fn frame_aborted(&mut self, frame: FrameRef) {
+        for session in self.common.image_copy_capture_state.sessions() {
+            if let Some(data) = session.user_data().get::<SessionData>() {
+                data.lock().unwrap().pending.take_if(|f| *f == frame);
+            }
+        }
+
         let shell = self.common.shell.read();
         for mut output in shell.outputs().cloned() {
             output.remove_frame(&frame);
@@ -355,6 +370,10 @@ impl ImageCopyCaptureHandler for State {
     }
 
     fn session_destroyed(&mut self, session: SessionRef) {
+        if let Some(data) = session.user_data().get::<SessionData>() {
+            data.lock().unwrap().pending.take();
+        }
+
         match ImageCaptureSourceKind::from_source(&session.source()) {
             ImageCaptureSourceKind::Output(weak) => {
                 if let Some(mut output) = weak.upgrade() {
@@ -405,6 +424,142 @@ impl ImageCopyCaptureHandler for State {
                 }
             }
             ImageCaptureSourceKind::Destroyed => {}
+        }
+    }
+}
+
+fn has_pending_frame(session: &SessionRef) -> bool {
+    session
+        .user_data()
+        .get::<SessionData>()
+        .is_some_and(|data| data.lock().unwrap().pending.is_some())
+}
+
+fn mark_session_changed(session: &SessionRef) {
+    if let Some(data) = session.user_data().get::<SessionData>() {
+        data.lock().unwrap().changed = true;
+    }
+}
+
+/// Have frames waiting on a source containing `surface` be checked again.
+///
+/// This includes windows on invisible workspaces, which don't cause any output to be rendered.
+pub fn mark_surface_changed(
+    state: &ImageCopyCaptureState,
+    popups: &PopupManager,
+    shell: &Shell,
+    surface: &WlSurface,
+) {
+    let pending = state
+        .sessions()
+        .iter()
+        .filter(|session| has_pending_frame(session))
+        .collect::<Vec<_>>();
+    if pending.is_empty() {
+        return;
+    }
+
+    let mut root = surface.clone();
+    while let Some(parent) = get_parent(&root) {
+        root = parent;
+    }
+    // Popups are part of workspaces, but not of the capture of their window
+    let popup_parent = popups
+        .find_popup(&root)
+        .and_then(|popup| get_popup_toplevel(&popup));
+    let workspace = shell.workspace_for_surface(popup_parent.as_ref().unwrap_or(&root));
+
+    for session in pending {
+        let changed = match ImageCaptureSourceKind::from_source(&session.source()) {
+            ImageCaptureSourceKind::Workspace(handle) => {
+                workspace.as_ref().is_some_and(|(h, _)| *h == handle)
+            }
+            ImageCaptureSourceKind::Toplevel(toplevel) => {
+                popup_parent.is_none()
+                    && toplevel
+                        .upgrade()
+                        .is_some_and(|toplevel| toplevel.wl_surface().as_deref() == Some(&root))
+            }
+            ImageCaptureSourceKind::Output(_) | ImageCaptureSourceKind::Destroyed => false,
+        };
+        if changed {
+            mark_session_changed(session);
+        }
+    }
+}
+
+/// Have all frames waiting on a workspace be checked again
+pub fn mark_workspaces_changed(state: &ImageCopyCaptureState) {
+    for session in state.sessions() {
+        if matches!(
+            ImageCaptureSourceKind::from_source(&session.source()),
+            ImageCaptureSourceKind::Workspace(_)
+        ) {
+            mark_session_changed(session);
+        }
+    }
+}
+
+/// Answer waiting frames, whose source was marked as changed.
+///
+/// Must not be called with the shell locked.
+pub fn update_pending_frames(state: &mut State) {
+    let changed_outputs = state
+        .common
+        .shell
+        .read()
+        .outputs()
+        .filter(|output| take_output_changed(output))
+        .cloned()
+        .collect::<Vec<_>>();
+    let pending = state
+        .common
+        .image_copy_capture_state
+        .sessions()
+        .iter()
+        .filter(|session| has_pending_frame(session))
+        .cloned()
+        .collect::<Vec<_>>();
+
+    for session in pending {
+        // `None` if the source is gone
+        let output_changed = match ImageCaptureSourceKind::from_source(&session.source()) {
+            ImageCaptureSourceKind::Workspace(handle) => state
+                .common
+                .shell
+                .read()
+                .workspaces
+                .space_for_handle(&handle)
+                .map(|workspace| changed_outputs.contains(workspace.output())),
+            ImageCaptureSourceKind::Toplevel(toplevel) => toplevel
+                .upgrade()
+                .filter(|toplevel| toplevel.alive())
+                .map(|_| session.draw_cursor() && !changed_outputs.is_empty()),
+            ImageCaptureSourceKind::Output(_) | ImageCaptureSourceKind::Destroyed => None,
+        };
+
+        let frame = {
+            let mut data = session
+                .user_data()
+                .get::<SessionData>()
+                .unwrap()
+                .lock()
+                .unwrap();
+            if !data.changed && output_changed == Some(false) {
+                continue;
+            }
+            data.changed = false;
+            data.pending.take()
+        };
+        let Some(frame) = frame else {
+            continue;
+        };
+
+        if output_changed.is_some() {
+            // Goes back to waiting, if there turns out to be no damage
+            state.frame(&session, frame);
+        } else {
+            frame.fail(CaptureFailureReason::Stopped);
         }
     }
 }

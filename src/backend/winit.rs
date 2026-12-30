@@ -6,7 +6,7 @@ use crate::{
     shell::{Devices, SeatExt},
     state::{BackendData, Common},
     utils::prelude::*,
-    wayland::protocols::drm::WlDrmState,
+    wayland::{handlers::image_copy_capture::mark_output_changed, protocols::drm::WlDrmState},
 };
 use anyhow::{Context, Result, anyhow};
 use cosmic_comp_config::output::comp::{OutputConfig, TransformDef};
@@ -338,12 +338,16 @@ impl State {
                 output.set_preferred(mode);
                 output.change_current_state(Some(mode), None, None, None);
                 layer_map_for_output(output).arrange();
+                mark_output_changed(output);
                 self.common.output_configuration_state.update();
                 render_ping.ping();
             }
             WinitEvent::Redraw => render_ping.ping(),
             WinitEvent::Input(event) => {
-                self.process_input_event(event, crate::input::InputBackendId::Normal)
+                self.process_input_event(event, crate::input::InputBackendId::Normal);
+                for output in self.common.shell.read().outputs() {
+                    self.backend.schedule_render(output);
+                }
             }
             WinitEvent::CloseRequested => {
                 self.common.should_stop = true;

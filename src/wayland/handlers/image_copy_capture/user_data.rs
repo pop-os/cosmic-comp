@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{cell::RefCell, sync::Mutex};
+use std::{
+    cell::RefCell,
+    sync::{
+        Mutex,
+        atomic::{AtomicU8, Ordering},
+    },
+};
 
 use smithay::{
     backend::renderer::{
@@ -22,15 +28,59 @@ type PendingImageCopyBuffers = Mutex<Vec<(SessionRef, Frame)>>;
 pub type SessionData = Mutex<SessionUserData>;
 
 pub struct SessionUserData {
+    /// Decides what to redraw: also sees the damage sent by the client
     pub dt: OutputDamageTracker,
+    /// Decides what to report: only ever sees the elements of the source
+    pub source_dt: OutputDamageTracker,
     pub offscreen: Option<(ContextId<GlesTexture>, GlesRenderbuffer)>,
+    /// Frame waiting for the source to change, a session can only have one at a time
+    pub pending: Option<Frame>,
+    /// The source might have changed since `pending` was last checked
+    pub changed: bool,
+}
+
+/// Changes to an output are only looked at once it rendered, so a burst of them, e.g. from a
+/// mouse with a high polling rate, doesn't cause more work than the output itself does.
+#[derive(Default)]
+struct OutputChanged(AtomicU8);
+
+impl OutputChanged {
+    const UNCHANGED: u8 = 0;
+    const CHANGED: u8 = 1;
+    const RENDERED: u8 = 2;
+
+    fn advance(output: &Output, from: u8, to: u8) -> bool {
+        output
+            .user_data()
+            .get_or_insert_threadsafe(OutputChanged::default)
+            .0
+            .compare_exchange(from, to, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+    }
+}
+
+/// Have frames waiting on the contents of this output be checked again after its next render
+pub fn mark_output_changed(output: &Output) {
+    OutputChanged::advance(output, OutputChanged::UNCHANGED, OutputChanged::CHANGED);
+}
+
+pub fn mark_output_rendered(output: &Output) {
+    OutputChanged::advance(output, OutputChanged::CHANGED, OutputChanged::RENDERED);
+}
+
+/// If the output rendered, after being marked as changed
+pub fn take_output_changed(output: &Output) -> bool {
+    OutputChanged::advance(output, OutputChanged::RENDERED, OutputChanged::UNCHANGED)
 }
 
 impl SessionUserData {
     pub fn new(tracker: OutputDamageTracker) -> SessionUserData {
         SessionUserData {
+            source_dt: OutputDamageTracker::from_mode_source(tracker.mode().clone()),
             dt: tracker,
             offscreen: None,
+            pending: None,
+            changed: false,
         }
     }
 }

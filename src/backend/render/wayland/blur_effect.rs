@@ -1,5 +1,6 @@
 use std::{
     borrow::{Borrow, BorrowMut},
+    hash::{DefaultHasher, Hash, Hasher},
     sync::{LazyLock, Mutex},
 };
 
@@ -120,29 +121,34 @@ type BlurTexture<T> = Mutex<Option<T>>;
 #[derive(Debug)]
 pub struct BlurState {
     pub id: Id,
-    pub renderer_id: Option<ContextId<GlesTexture>>,
-    pub src: Size<f64, Buffer>,
-    pub offset: f64,
-    pub passes: usize,
-    pub region: Vec<Rectangle<i32, Logical>>,
-    pub commit: CommitCounter,
 }
-
-unsafe impl Send for BlurState {}
-unsafe impl Sync for BlurState {}
 
 impl Default for BlurState {
     fn default() -> Self {
-        BlurState {
-            id: Id::new(),
-            renderer_id: None,
-            src: Size::new(0., 0.),
-            offset: 0.,
-            passes: 0,
-            region: Vec::new(),
-            commit: CommitCounter::default(),
-        }
+        BlurState { id: Id::new() }
     }
+}
+
+/// Commit of a blur element with these parameters.
+///
+/// The same element is rendered with different parameters for outputs and captures. If those shared
+/// a counter, each of them would damage the others, even though nothing changed for any of them.
+/// So derive the commit from the parameters, as damage trackers only compare it to the commit they
+/// have seen last themselves.
+fn blur_commit(
+    renderer_id: &ContextId<GlesTexture>,
+    src: Size<f64, Buffer>,
+    params: &BlurParameters,
+    region: &[Rectangle<i32, Logical>],
+) -> CommitCounter {
+    let mut hasher = DefaultHasher::new();
+    renderer_id.hash(&mut hasher);
+    (src.w.to_bits(), src.h.to_bits()).hash(&mut hasher);
+    (params.passes, params.offset.to_bits()).hash(&mut hasher);
+    for rect in region {
+        (rect.loc.x, rect.loc.y, rect.size.w, rect.size.h).hash(&mut hasher);
+    }
+    CommitCounter::from(hasher.finish() as usize)
 }
 
 pub struct BlurElement {
@@ -270,34 +276,16 @@ impl BlurElement {
         let src = geometry.size.to_buffer(output_scale, Transform::Normal);
         let params = &BLUR_PARAMS[strength.min(MAX_STEPS - 1)];
 
-        let dirty = !(state
-            .renderer_id
-            .as_ref()
-            .is_some_and(|id| id == &renderer_id)
-            && state.offset == params.offset
-            && state.passes == params.passes
-            && &state.region == region
-            && state.src == src);
-
-        state.renderer_id = Some(renderer_id);
-        state.offset = params.offset;
-        state.passes = params.passes;
-        state.region = region.clone();
-        state.src = src;
-        if dirty {
-            state.commit.increment();
-        }
-
         Ok(Some(BlurElement {
             id: state.id.clone(),
-            commit: state.commit,
+            commit: blur_commit(&renderer_id, src, params, region),
             src,
             geometry,
             extended_offset,
             scaling_shaders: BlurShaders::get(renderer),
             render_shader: ClippingShader::get(renderer),
-            offset: state.offset,
-            passes: state.passes,
+            offset: params.offset,
+            passes: params.passes,
             region: region
                 .iter()
                 .cloned()
@@ -730,4 +718,27 @@ fn render_blur(
     // textures always end up the right way around with `self.texture` containing our final render,
     // since we render PASSES * 2 (downscale and upscale), so the number of swaps is always even.
     Ok(())
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn commit_only_depends_on_parameters() {
+        let renderer = ContextId::new();
+        let src = Size::new(400., 300.);
+        let region = [Rectangle::from_size((400, 300).into())];
+        let (output, capture) = (&BLUR_PARAMS[7], &BLUR_PARAMS[9]);
+
+        let commit = blur_commit(&renderer, src, output, &region);
+        // Being captured with another strength in between doesn't affect the output
+        assert_ne!(commit, blur_commit(&renderer, src, capture, &region));
+        assert_eq!(commit, blur_commit(&renderer, src, output, &region));
+
+        // Everything affecting the result does
+        assert_ne!(commit, blur_commit(&ContextId::new(), src, output, &region));
+        assert_ne!(commit, blur_commit(&renderer, src.upscale(1.5), output, &region));
+        assert_ne!(commit, blur_commit(&renderer, src, output, &[]));
+    }
 }

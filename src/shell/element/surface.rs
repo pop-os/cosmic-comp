@@ -54,8 +54,8 @@ use smithay::{
     wayland::{
         alpha_modifier::AlphaModifierSurfaceCachedState,
         compositor::{
-            SubsurfaceCachedState, SurfaceData, TraversalAction, get_parent, with_states,
-            with_surface_tree_downward,
+            SubsurfaceCachedState, SurfaceAttributes, SurfaceData, TraversalAction, get_parent,
+            with_states, with_surface_tree_downward,
         },
         dmabuf::get_dmabuf,
         seat::WaylandFocus,
@@ -825,6 +825,48 @@ impl CosmicSurface {
     {
         self.0
             .send_frame(output, time, throttle, primary_scan_out_output);
+    }
+
+    /// If any mapped surface of the window has a frame callback, that wasn't sent yet
+    pub fn awaits_frame_callback(&self) -> bool {
+        fn tree_awaits_frame_callback(surface: &WlSurface) -> bool {
+            let is_unmapped = |states: &SurfaceData| {
+                states
+                    .data_map
+                    .get::<RendererSurfaceStateUserData>()
+                    .is_some_and(|data| data.lock().unwrap().view().is_none())
+            };
+            let mut awaits = false;
+            with_surface_tree_downward(
+                surface,
+                (),
+                |_, states, _| {
+                    if is_unmapped(states) {
+                        TraversalAction::SkipChildren
+                    } else {
+                        TraversalAction::DoChildren(())
+                    }
+                },
+                |_, states, _| {
+                    awaits |= !is_unmapped(states)
+                        && !states
+                            .cached_state
+                            .get::<SurfaceAttributes>()
+                            .current()
+                            .frame_callbacks
+                            .is_empty();
+                },
+                |_, _, _| true,
+            );
+            awaits
+        }
+
+        self.wl_surface().is_some_and(|surface| {
+            tree_awaits_frame_callback(&surface)
+                || (self.0.toplevel().is_some()
+                    && PopupManager::popups_for_surface(&surface)
+                        .any(|(popup, _)| tree_awaits_frame_callback(popup.wl_surface())))
+        })
     }
 
     pub fn send_dmabuf_feedback<F1>(

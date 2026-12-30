@@ -7,9 +7,9 @@ use smithay::{
         renderer::{
             BufferType, Color32F, ExportMem, ImportAll, ImportMem, Offscreen, Renderer,
             buffer_dimensions, buffer_type,
-            damage::{Error as DTError, OutputDamageTracker, RenderOutputResult},
+            damage::{Error as DTError, OutputDamageTracker},
             element::{
-                RenderElement, UnderlyingStorage,
+                Element, RenderElement, UnderlyingStorage,
                 utils::{Relocate, RelocateRenderElement},
             },
             gles::{GlesError, GlesRenderbuffer},
@@ -37,15 +37,17 @@ use tracing::warn;
 
 use crate::{
     backend::render::{
-        CursorMode, ElementFilter, RendererRef,
+        CLEAR_COLOR, CursorMode, ElementFilter, RendererRef,
         cursor::{self, CursorRenderElement},
         element::{AsGlowRenderer, CosmicElement, DamageElement},
-        render_workspace,
         wayland::SurfaceRenderElement,
+        workspace_elements,
     },
     shell::{CosmicMappedRenderElement, CosmicSurface, WorkspaceRenderElement},
     state::{Common, KmsNodes, State},
-    utils::prelude::{PointExt, PointGlobalExt, RectExt, RectLocalExt, SeatExt},
+    utils::prelude::{
+        OutputExt, PointExt, PointGlobalExt, RectExt, RectGlobalExt, RectLocalExt, SeatExt,
+    },
     wayland::{
         handlers::image_copy_capture::{
             SessionData, SessionUserData, constraints_for_output, constraints_for_toplevel,
@@ -75,6 +77,43 @@ where
             }
         })
         .collect()
+}
+
+/// Convert buffer damage sent by the client to the space used by damage trackers.
+///
+/// Inverse of the conversion done for the reported damage in [`submit_buffer`].
+pub fn client_damage_to_physical(
+    damage: Vec<Rectangle<i32, BufferCoords>>,
+    transform: Transform,
+    buffer_size: Size<i32, BufferCoords>,
+) -> impl Iterator<Item = Rectangle<i32, Physical>> {
+    // Reported damage has `transform.invert()` applied. Flipped transforms undo themselves,
+    // while `Transform::invert` would turn `Flipped90` into `Flipped270`.
+    let undo = if transform.flipped() {
+        transform.invert()
+    } else {
+        transform
+    };
+    damage.into_iter().map(move |rect| {
+        undo.transform_rect_in(rect, &buffer_size)
+            .to_logical(1, Transform::Normal, &buffer_size)
+            .to_physical(1)
+    })
+}
+
+/// Combine what changed in the source with what the client declared stale in its buffer.
+///
+/// The returned rectangles don't overlap, so blending over them is safe.
+pub fn union_damage(
+    source_damage: &[Rectangle<i32, Physical>],
+    client_damage: impl IntoIterator<Item = Rectangle<i32, Physical>>,
+) -> Vec<Rectangle<i32, Physical>> {
+    let mut union = source_damage.to_vec();
+    for rect in client_damage {
+        let missing = Rectangle::subtract_rects_many([rect], union.iter().copied());
+        union.extend(missing);
+    }
+    union
 }
 
 pub struct PendingImageCopyData {
@@ -119,19 +158,25 @@ impl PendingImageCopyData {
     }
 }
 
+/// Finish a frame, reporting `damage` to the client.
+///
+/// `rendered` tells if anything was drawn, which can be the case without any `damage`,
+/// if the client asked for parts of its buffer to be updated.
+#[allow(clippy::too_many_arguments)]
 pub fn submit_buffer<R>(
     frame: Frame,
     renderer: &mut R,
     offscreen: Option<&mut R::Framebuffer<'_>>,
     transform: Transform,
-    damage: Option<&[Rectangle<i32, Physical>]>,
+    rendered: bool,
+    damage: &[Rectangle<i32, Physical>],
     mut sync: SyncPoint,
     buffers: Vec<smithay::backend::renderer::utils::Buffer>,
 ) -> Result<Option<PendingImageCopyData>, R::Error>
 where
     R: ExportMem + AsGlowRenderer,
 {
-    let Some(damage) = damage else {
+    if !rendered {
         frame.success(
             transform,
             None,
@@ -140,7 +185,7 @@ where
                 .unwrap_or(Duration::ZERO),
         );
         return Ok(None);
-    };
+    }
 
     let buffer = frame.buffer();
     let buffer_size = buffer_dimensions(&buffer).unwrap();
@@ -209,29 +254,48 @@ where
     }))
 }
 
+/// What changed in the source since the last frame of the session; everything for the first one.
+pub fn source_damage<E: Element>(
+    source_dt: &mut OutputDamageTracker,
+    elements: &[E],
+) -> Result<Vec<Rectangle<i32, Physical>>, OutputNoMode> {
+    let (damage, _) = source_dt.damage_output(1, elements)?;
+    Ok(damage.cloned().unwrap_or_default())
+}
+
+pub struct RenderedCapture {
+    /// If anything was drawn to the buffer
+    pub rendered: bool,
+    /// What changed in the source, see [`source_damage`]
+    pub source_damage: Vec<Rectangle<i32, Physical>>,
+    pub sync: SyncPoint,
+    pub buffers: Vec<smithay::backend::renderer::utils::Buffer>,
+}
+
+/// Render a frame of a session.
+///
+/// With `wait_for_change` the frame is kept in the session instead, if the source didn't change
+/// since the last one. In that case `render_fn` has to return `None` without rendering.
 pub fn render_session<F, R>(
     renderer: &mut R,
     session: &SessionData,
     frame: Frame,
     transform: Transform,
+    wait_for_change: bool,
     render_fn: F,
 ) -> Result<Option<PendingImageCopyData>, DTError<R::Error>>
 where
     R: AsGlowRenderer,
-    F: for<'d> FnOnce(
+    F: FnOnce(
         &WlBuffer,
         &mut R,
         Option<&mut R::Framebuffer<'_>>,
-        &'d mut OutputDamageTracker,
+        &mut OutputDamageTracker,
+        &mut OutputDamageTracker,
         usize,
         Vec<Rectangle<i32, BufferCoords>>,
-    ) -> Result<
-        (
-            RenderOutputResult<'d>,
-            Vec<smithay::backend::renderer::utils::Buffer>,
-        ),
-        DTError<R::Error>,
-    >,
+        bool,
+    ) -> Result<Option<RenderedCapture>, DTError<R::Error>>,
 {
     let mut session_user_data = session.lock().unwrap();
 
@@ -270,30 +334,69 @@ where
         session_user_data.offscreen = None;
     }
 
-    let SessionUserData { dt, offscreen } = &mut *session_user_data;
+    let SessionUserData {
+        dt,
+        source_dt,
+        offscreen,
+        pending,
+        changed,
+    } = &mut *session_user_data;
+    // A new offscreen buffer needs to be filled, or later partial updates are missing the rest
+    let wait_for_change = wait_for_change && age != 0;
     let mut fb = offscreen
         .as_mut()
         .map(|(_, tex)| renderer.bind(tex).map_err(DTError::Rendering))
         .transpose()?;
-    let (result, buffers) = render_fn(
+    let result = render_fn(
         &frame.buffer(),
         renderer,
         fb.as_mut(),
         dt,
+        source_dt,
         age,
         frame.damage(),
-    )?;
+        wait_for_change,
+    );
+    let result = match result {
+        Ok(Some(result)) => result,
+        Ok(None) => {
+            *pending = Some(frame);
+            *changed = false;
+            return Ok(None);
+        }
+        Err(err) => {
+            // The client never gets to see the damage we just tracked
+            *source_dt = OutputDamageTracker::from_mode_source(source_dt.mode().clone());
+            return Err(err);
+        }
+    };
 
-    submit_buffer(
+    let result = submit_buffer(
         frame,
         renderer,
         fb.as_mut(),
         transform,
-        result.damage.map(|x| x.as_slice()),
+        result.rendered,
+        &result.source_damage,
         result.sync,
-        buffers,
-    )
-    .map_err(DTError::Rendering)
+        result.buffers,
+    );
+    if result.is_err() {
+        *source_dt = OutputDamageTracker::from_mode_source(source_dt.mode().clone());
+    }
+    result.map_err(DTError::Rendering)
+}
+
+/// If the client also captures the cursor of the source.
+///
+/// Those clients might only pick up a new cursor position together with the next frame, like
+/// xdg-desktop-portal-cosmic does, so their frames can't wait for the source to change.
+fn captures_cursor(session: &SessionRef, source: &impl SessionHolder) -> bool {
+    let client = session.client();
+    source
+        .cursor_sessions()
+        .iter()
+        .any(|cursor_session| cursor_session.client() == client)
 }
 
 pub fn render_workspace_to_buffer(
@@ -308,6 +411,7 @@ pub fn render_workspace_to_buffer(
     };
 
     let mut output = workspace.output().clone();
+    let wait_for_change = !captures_cursor(session, workspace);
     let idx = shell.workspaces.idx_for_handle(&output, &handle).unwrap();
     std::mem::drop(shell);
 
@@ -330,24 +434,20 @@ pub fn render_workspace_to_buffer(
         return;
     }
 
-    fn render_fn<'d, R>(
+    fn render_fn<R>(
         buffer: &WlBuffer,
         renderer: &mut R,
         offscreen: Option<&mut R::Framebuffer<'_>>,
-        dt: &'d mut OutputDamageTracker,
+        dt: &mut OutputDamageTracker,
+        source_dt: &mut OutputDamageTracker,
         age: usize,
         additional_damage: Vec<Rectangle<i32, BufferCoords>>,
+        wait_for_change: bool,
         draw_cursor: bool,
         common: &mut Common,
         output: &Output,
         handle: (WorkspaceHandle, usize),
-    ) -> Result<
-        (
-            RenderOutputResult<'d>,
-            Vec<smithay::backend::renderer::utils::Buffer>,
-        ),
-        DTError<R::Error>,
-    >
+    ) -> Result<Option<RenderedCapture>, DTError<R::Error>>
     where
         R: AsGlowRenderer,
         R::TextureId: Send + Clone + 'static,
@@ -363,72 +463,60 @@ pub fn render_workspace_to_buffer(
 
         let area = output
             .current_mode()
-            .ok_or(DTError::OutputNoMode(OutputNoMode))
-            .map(
-                |mode| {
-                    mode.size
-                        .to_logical(1)
-                        .to_buffer(1, Transform::Normal)
-                        .to_f64()
-                }, /* TODO: Mode is Buffer..., why is this Physical in the first place */
-            )?;
-        let additional_damage = (!additional_damage.is_empty()).then(|| {
-            additional_damage
-                .into_iter()
-                .map(|rect| {
+            .ok_or(DTError::OutputNoMode(OutputNoMode))?
+            .size
+            .to_logical(1)
+            .to_buffer(1, Transform::Normal); /* TODO: Mode is Buffer..., why is this Physical in the first place */
+        let output_geo = output.geometry().to_local(output).as_logical();
+        let mut elements: Vec<CosmicElement<R>> =
+            client_damage_to_physical(additional_damage, output.current_transform(), area)
+                .filter_map(|rect| {
+                    // Round up to not lose the edges with fractional scales
                     rect.to_f64()
-                        .to_logical(
-                            output.current_scale().fractional_scale(),
-                            output.current_transform(),
-                            &area,
-                        )
-                        .to_i32_round()
+                        .to_logical(output.current_scale().fractional_scale())
+                        .to_i32_up()
+                        .intersection(output_geo)
                 })
-                .collect()
-        });
+                .map(DamageElement::new)
+                .map(CosmicElement::from)
+                .collect();
+        let client_elements = elements.len();
+        elements.extend(workspace_elements(
+            None,
+            renderer,
+            &common.shell,
+            None,
+            common.clock.now(),
+            output,
+            None,
+            handle,
+            cursor_mode,
+            ElementFilter::ExcludeWorkspaceOverview,
+            None,
+        )?);
 
-        let (res, elements) = if let Ok(dmabuf) = get_dmabuf(buffer) {
+        let source_damage = source_damage(source_dt, &elements[client_elements..])?;
+        if source_damage.is_empty() && wait_for_change {
+            return Ok(None);
+        }
+
+        let res = if let Ok(dmabuf) = get_dmabuf(buffer) {
             let mut dmabuf = dmabuf.clone();
             let mut fb = renderer.bind(&mut dmabuf).map_err(DTError::Rendering)?;
-            render_workspace(
-                None,
-                renderer,
-                &mut fb,
-                dt,
-                age,
-                additional_damage,
-                &common.shell,
-                None,
-                common.clock.now(),
-                output,
-                None,
-                handle,
-                cursor_mode,
-                ElementFilter::ExcludeWorkspaceOverview,
-            )?
+            dt.render_output(renderer, &mut fb, age, &elements, CLEAR_COLOR)?
         } else {
             let target = offscreen.expect("shm buffers should have an offscreen target");
-            render_workspace(
-                None,
-                renderer,
-                target,
-                dt,
-                age,
-                additional_damage,
-                &common.shell,
-                None,
-                common.clock.now(),
-                output,
-                None,
-                handle,
-                cursor_mode,
-                ElementFilter::ExcludeWorkspaceOverview,
-            )?
+            dt.render_output(renderer, target, age, &elements, CLEAR_COLOR)?
         };
 
         let buffers = render_element_buffers(renderer, &elements);
 
-        Ok((res, buffers))
+        Ok(Some(RenderedCapture {
+            rendered: res.damage.is_some(),
+            source_damage,
+            sync: res.sync,
+            buffers,
+        }))
     }
 
     let draw_cursor = session.draw_cursor();
@@ -473,14 +561,24 @@ pub fn render_workspace_to_buffer(
                 session.user_data().get::<SessionData>().unwrap(),
                 frame,
                 transform,
-                |buffer, renderer, offscreen, dt, age, additional_damage| {
+                wait_for_change,
+                |buffer,
+                 renderer,
+                 offscreen,
+                 dt,
+                 source_dt,
+                 age,
+                 additional_damage,
+                 wait_for_change| {
                     render_fn(
                         buffer,
                         renderer,
                         offscreen,
                         dt,
+                        source_dt,
                         age,
                         additional_damage,
+                        wait_for_change,
                         draw_cursor,
                         common,
                         &output,
@@ -501,14 +599,24 @@ pub fn render_workspace_to_buffer(
                 session.user_data().get::<SessionData>().unwrap(),
                 frame,
                 transform,
-                |buffer, renderer, offscreen, dt, age, additional_damage| {
+                wait_for_change,
+                |buffer,
+                 renderer,
+                 offscreen,
+                 dt,
+                 source_dt,
+                 age,
+                 additional_damage,
+                 wait_for_change| {
                     render_fn(
                         buffer,
                         renderer,
                         offscreen,
                         dt,
+                        source_dt,
                         age,
                         additional_damage,
+                        wait_for_change,
                         draw_cursor,
                         common,
                         &output,
@@ -552,8 +660,17 @@ pub fn render_window_to_buffer(
         return;
     }
 
+    let wait_for_change = !captures_cursor(session, toplevel);
     let buffer = frame.buffer();
     let geometry = toplevel.geometry();
+    if geometry.size.is_empty() {
+        // Unmapped, usually about to be closed. Clients can't allocate an empty buffer,
+        // so wait for the window to be either destroyed or mapped again.
+        if let Some(data) = session.user_data().get::<SessionData>() {
+            data.lock().unwrap().pending = Some(frame);
+        }
+        return;
+    }
     let buffer_size = buffer_dimensions(&buffer).unwrap();
     if buffer_size != geometry.size.to_buffer(1, Transform::Normal) {
         let Some(constraints) = constraints_for_toplevel(toplevel, &mut state.backend) else {
@@ -571,24 +688,20 @@ pub fn render_window_to_buffer(
         return;
     }
 
-    fn render_fn<'d, R>(
+    fn render_fn<R>(
         buffer: &WlBuffer,
         renderer: &mut R,
         offscreen: Option<&mut R::Framebuffer<'_>>,
-        dt: &'d mut OutputDamageTracker,
+        dt: &mut OutputDamageTracker,
+        source_dt: &mut OutputDamageTracker,
         age: usize,
         additional_damage: Vec<Rectangle<i32, BufferCoords>>,
+        wait_for_change: bool,
         draw_cursor: bool,
         common: &mut Common,
         toplevel: &CosmicSurface,
         geometry: Rectangle<i32, Logical>,
-    ) -> Result<
-        (
-            RenderOutputResult<'d>,
-            Vec<smithay::backend::renderer::utils::Buffer>,
-        ),
-        DTError<R::Error>,
-    >
+    ) -> Result<Option<RenderedCapture>, DTError<R::Error>>
     where
         R: AsGlowRenderer,
         R::TextureId: Send + Clone + 'static,
@@ -608,6 +721,7 @@ pub fn render_window_to_buffer(
             .map(DamageElement::new)
             .map(WindowCaptureElement::<R>::from)
             .collect();
+        let client_elements = elements.len();
 
         let shell = common.shell.read();
         let blur_strength = 9; // TODO
@@ -694,6 +808,11 @@ pub fn render_window_to_buffer(
             None,
         );
 
+        let source_damage = source_damage(source_dt, &elements[client_elements..])?;
+        if source_damage.is_empty() && wait_for_change {
+            return Ok(None);
+        }
+
         let res = if let Ok(dmabuf) = get_dmabuf(buffer) {
             let mut dmabuf_clone = dmabuf.clone();
             let mut fb = renderer
@@ -707,7 +826,12 @@ pub fn render_window_to_buffer(
 
         let buffers = render_element_buffers(renderer, &elements);
 
-        Ok((res, buffers))
+        Ok(Some(RenderedCapture {
+            rendered: res.damage.is_some(),
+            source_damage,
+            sync: res.sync,
+            buffers,
+        }))
     }
 
     let common = &mut state.common;
@@ -744,14 +868,24 @@ pub fn render_window_to_buffer(
             session.user_data().get::<SessionData>().unwrap(),
             frame,
             Transform::Normal,
-            |buffer, renderer, offscreen, dt, age, additional_damage| {
+            wait_for_change,
+            |buffer,
+             renderer,
+             offscreen,
+             dt,
+             source_dt,
+             age,
+             additional_damage,
+             wait_for_change| {
                 render_fn(
                     buffer,
                     renderer,
                     offscreen,
                     dt,
+                    source_dt,
                     age,
                     additional_damage,
+                    wait_for_change,
                     draw_cursor,
                     common,
                     toplevel,
@@ -770,14 +904,24 @@ pub fn render_window_to_buffer(
             session.user_data().get::<SessionData>().unwrap(),
             frame,
             Transform::Normal,
-            |buffer, renderer, offscreen, dt, age, additional_damage| {
+            wait_for_change,
+            |buffer,
+             renderer,
+             offscreen,
+             dt,
+             source_dt,
+             age,
+             additional_damage,
+             wait_for_change| {
                 render_fn(
                     buffer,
                     renderer,
                     offscreen,
                     dt,
+                    source_dt,
                     age,
                     additional_damage,
+                    wait_for_change,
                     draw_cursor,
                     common,
                     toplevel,
@@ -828,22 +972,18 @@ pub fn render_cursor_to_buffer(
         return;
     }
 
-    fn render_fn<'d, R>(
+    fn render_fn<R>(
         buffer: &WlBuffer,
         renderer: &mut R,
         offscreen: Option<&mut R::Framebuffer<'_>>,
-        dt: &'d mut OutputDamageTracker,
+        dt: &mut OutputDamageTracker,
+        source_dt: &mut OutputDamageTracker,
         age: usize,
         additional_damage: Vec<Rectangle<i32, BufferCoords>>,
+        wait_for_change: bool,
         common: &mut Common,
         seat: &Seat<State>,
-    ) -> Result<
-        (
-            RenderOutputResult<'d>,
-            Vec<smithay::backend::renderer::utils::Buffer>,
-        ),
-        DTError<R::Error>,
-    >
+    ) -> Result<Option<RenderedCapture>, DTError<R::Error>>
     where
         R: AsGlowRenderer,
         R::TextureId: Send + Clone + 'static,
@@ -859,6 +999,7 @@ pub fn render_cursor_to_buffer(
             .map(DamageElement::new)
             .map(WindowCaptureElement::from)
             .collect();
+        let client_elements = elements.len();
 
         cursor::draw_cursor(
             renderer,
@@ -876,6 +1017,11 @@ pub fn render_cursor_to_buffer(
             },
         );
 
+        let source_damage = source_damage(source_dt, &elements[client_elements..])?;
+        if source_damage.is_empty() && wait_for_change {
+            return Ok(None);
+        }
+
         let res = if let Ok(dmabuf) = get_dmabuf(buffer) {
             let mut dmabuf_clone = dmabuf.clone();
             let mut fb = renderer
@@ -889,7 +1035,12 @@ pub fn render_cursor_to_buffer(
 
         let buffers = render_element_buffers(renderer, &elements);
 
-        Ok((res, buffers))
+        Ok(Some(RenderedCapture {
+            rendered: res.damage.is_some(),
+            source_damage,
+            sync: res.sync,
+            buffers,
+        }))
     }
 
     let common = &mut state.common;
@@ -911,14 +1062,24 @@ pub fn render_cursor_to_buffer(
                 session.user_data().get::<SessionData>().unwrap(),
                 frame,
                 Transform::Normal,
-                |buffer, renderer, offscreen, dt, age, additional_damage| {
+                false,
+                |buffer,
+                 renderer,
+                 offscreen,
+                 dt,
+                 source_dt,
+                 age,
+                 additional_damage,
+                 wait_for_change| {
                     render_fn(
                         buffer,
                         renderer,
                         offscreen,
                         dt,
+                        source_dt,
                         age,
                         additional_damage,
+                        wait_for_change,
                         common,
                         seat,
                     )
@@ -937,14 +1098,24 @@ pub fn render_cursor_to_buffer(
                 session.user_data().get::<SessionData>().unwrap(),
                 frame,
                 Transform::Normal,
-                |buffer, renderer, offscreen, dt, age, additional_damage| {
+                false,
+                |buffer,
+                 renderer,
+                 offscreen,
+                 dt,
+                 source_dt,
+                 age,
+                 additional_damage,
+                 wait_for_change| {
                     render_fn(
                         buffer,
                         renderer,
                         offscreen,
                         dt,
+                        source_dt,
                         age,
                         additional_damage,
+                        wait_for_change,
                         common,
                         seat,
                     )
@@ -964,6 +1135,70 @@ pub fn render_cursor_to_buffer(
             Transform::Normal,
             &common.event_loop_handle,
             common.clock.now(),
+        );
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn client_damage_is_the_inverse_of_reported_damage() {
+        let buffer_size = Size::<i32, BufferCoords>::from((1920, 1080));
+        for transform in [
+            Transform::Normal,
+            Transform::_90,
+            Transform::_180,
+            Transform::_270,
+            Transform::Flipped,
+            Transform::Flipped90,
+            Transform::Flipped180,
+            Transform::Flipped270,
+        ] {
+            let physical = Rectangle::<i32, Physical>::new((10, 20).into(), (300, 40).into());
+            let reported = physical.to_logical(1).to_buffer(
+                1,
+                transform.invert(),
+                &buffer_size.to_logical(1, transform),
+            );
+            assert_eq!(
+                client_damage_to_physical(vec![reported], transform, buffer_size)
+                    .collect::<Vec<_>>(),
+                [physical],
+                "{transform:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn union_covers_both_without_overlap() {
+        let source = [Rectangle::new((0, 0).into(), (10, 10).into())];
+        let union = union_damage(
+            &source,
+            [
+                Rectangle::new((5, 5).into(), (10, 10).into()),
+                Rectangle::new((2, 2).into(), (3, 3).into()),
+            ],
+        );
+        for (i, rect) in union.iter().enumerate() {
+            assert!(union[i + 1..].iter().all(|other| !rect.overlaps(*other)));
+        }
+        let area: i32 = union.iter().map(|rect| rect.size.w * rect.size.h).sum();
+        assert_eq!(area, 100 + 100 - 25);
+    }
+
+    #[test]
+    fn only_first_frame_of_unchanged_source_has_damage() {
+        let mut dt = OutputDamageTracker::new((100, 100), 1.0, Transform::Normal);
+        let elements = [DamageElement::new(Rectangle::from_size((50, 50).into()))];
+        // `DamageElement` is always damaged, so use an empty scene for the static case
+        let full = [Rectangle::from_size((100, 100).into())];
+        assert_eq!(source_damage(&mut dt, &elements[..0]).unwrap(), full);
+        assert_eq!(source_damage(&mut dt, &elements[..0]).unwrap(), []);
+        assert_eq!(
+            source_damage(&mut dt, &elements).unwrap(),
+            [Rectangle::from_size((50, 50).into())]
         );
     }
 }
