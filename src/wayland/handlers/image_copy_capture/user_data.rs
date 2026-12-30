@@ -22,13 +22,17 @@ type PendingImageCopyBuffers = Mutex<Vec<(SessionRef, Frame)>>;
 pub type SessionData = Mutex<SessionUserData>;
 
 pub struct SessionUserData {
+    /// Decides what to redraw: also sees the damage sent by the client
     pub dt: OutputDamageTracker,
+    /// Decides what to report: only ever sees the elements of the source
+    pub source_dt: OutputDamageTracker,
     pub offscreen: Option<(ContextId<GlesTexture>, GlesRenderbuffer)>,
 }
 
 impl SessionUserData {
     pub fn new(tracker: OutputDamageTracker) -> SessionUserData {
         SessionUserData {
+            source_dt: OutputDamageTracker::from_mode_source(tracker.mode().clone()),
             dt: tracker,
             offscreen: None,
         }

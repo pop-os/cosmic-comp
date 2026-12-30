@@ -3,9 +3,7 @@
 use crate::{
     backend::render::{
         CLEAR_COLOR, CursorMode, GlMultiError, GlMultiRenderer, PostprocessOutputConfig,
-        PostprocessShader, PostprocessState,
-        element::{CosmicElement, DamageElement},
-        init_shaders, output_elements,
+        PostprocessShader, PostprocessState, element::CosmicElement, init_shaders, output_elements,
     },
     config::ScreenFilter,
     shell::Shell,
@@ -13,7 +11,10 @@ use crate::{
     utils::prelude::*,
     wayland::handlers::{
         compositor::recursive_frame_time_estimation,
-        image_copy_capture::{FrameHolder, PendingImageCopyData, SessionData, submit_buffer},
+        image_copy_capture::{
+            FrameHolder, PendingImageCopyData, SessionData, client_damage_to_physical,
+            source_damage, submit_buffer, union_damage,
+        },
     },
 };
 
@@ -1645,6 +1646,13 @@ fn get_surface_dmabuf_feedback(
     }
 }
 
+struct CaptureDamage {
+    /// What changed in the output, reported to the client
+    source: Vec<Rectangle<i32, Physical>>,
+    /// What has to be copied to the buffer of the client
+    blit: Vec<Rectangle<i32, Physical>>,
+}
+
 fn take_screencopy_frames(
     output: &Output,
     elements: &[CosmicElement<GlMultiRenderer>],
@@ -1652,7 +1660,7 @@ fn take_screencopy_frames(
 ) -> Vec<(
     ScreencopySessionRef,
     ScreencopyFrame,
-    Result<(Option<Vec<Rectangle<i32, Physical>>>, RenderElementStates), OutputNoMode>,
+    Result<CaptureDamage, OutputNoMode>,
 )> {
     output
         .take_pending_frames()
@@ -1660,52 +1668,37 @@ fn take_screencopy_frames(
         .map(|(session, frame)| {
             let additional_damage = frame.damage();
             let session_data = session.user_data().get::<SessionData>().unwrap();
-            let mut damage_tracking = session_data.lock().unwrap();
 
             let buffer = frame.buffer();
-            let age = if matches!(buffer_type(&buffer), Some(BufferType::Shm)) {
-                // TODO re-use offscreen buffer to damage track screencopy to shm
-                0
-            } else {
-                1
-            };
+            let transform = output.current_transform();
+            /* TODO: Mode is Buffer..., why is this Physical in the first place */
+            let mode_size = output.current_mode().unwrap().size;
+            let buffer_size = mode_size.to_logical(1).to_buffer(1, Transform::Normal);
 
-            if !additional_damage.is_empty() {
-                let area = output
-                    .current_mode()
-                    .unwrap()
-                    /* TODO: Mode is Buffer..., why is this Physical in the first place */
-                    .size
-                    .to_logical(1)
-                    .to_buffer(1, Transform::Normal)
-                    .to_f64();
-
-                let additional_damage_elements: Vec<_> = additional_damage
-                    .into_iter()
-                    .map(|rect| {
-                        rect.to_f64()
-                            .to_logical(
-                                output.current_scale().fractional_scale(),
-                                output.current_transform(),
-                                &area,
-                            )
-                            .to_i32_round()
-                    })
-                    .map(DamageElement::new)
-                    .collect();
-                let _ = damage_tracking
-                    .dt
-                    .damage_output(age, &additional_damage_elements);
-            };
-
-            let res = damage_tracking.dt.damage_output(age, elements);
+            let res = source_damage(&mut session_data.lock().unwrap().source_dt, elements).map(
+                |source_damage| {
+                    let blit_damage = if matches!(buffer_type(&buffer), Some(BufferType::Shm)) {
+                        // TODO re-use offscreen buffer to damage track screencopy to shm
+                        vec![Rectangle::from_size(
+                            transform.invert().transform_size(mode_size),
+                        )]
+                    } else {
+                        union_damage(
+                            &source_damage,
+                            client_damage_to_physical(additional_damage, transform, buffer_size),
+                        )
+                    };
+                    CaptureDamage {
+                        source: source_damage,
+                        blit: blit_damage,
+                    }
+                },
+            );
 
             if !session.draw_cursor() {
                 *has_cursor_mode_none = true;
             }
 
-            let res = res.map(|(a, b)| (a.cloned(), b));
-            std::mem::drop(damage_tracking);
             (session, frame, res)
         })
         .collect()
@@ -1721,11 +1714,11 @@ fn send_screencopy_result<'a>(
     (session, frame, res): (
         &ScreencopySessionRef,
         ScreencopyFrame,
-        Result<(Option<Vec<Rectangle<i32, Physical>>>, RenderElementStates), OutputNoMode>,
+        Result<CaptureDamage, OutputNoMode>,
     ),
     presentation_time: Duration,
 ) -> Result<()> {
-    let (damage, _) = res?;
+    let damage = res?;
 
     let mut sync = SyncPoint::default();
     let mut dmabuf_clone;
@@ -1769,7 +1762,7 @@ fn send_screencopy_result<'a>(
         }
     };
 
-    if let Some(ref damage) = damage {
+    if !damage.blit.is_empty() {
         let (output_size, output_scale, output_transform) = (
             output.current_mode().ok_or(OutputNoMode)?.size,
             output.current_scale().fractional_scale(),
@@ -1791,6 +1784,7 @@ fn send_screencopy_result<'a>(
 
         // If the screen is rotated, we must convert damage to match output.
         let adjusted = damage
+            .blit
             .iter()
             .copied()
             .map(|rect| {
@@ -1896,7 +1890,8 @@ fn send_screencopy_result<'a>(
         renderer,
         shm_buffer.then_some(fb.as_mut().unwrap()),
         transform,
-        damage.as_deref(),
+        !damage.blit.is_empty(),
+        &damage.source,
         sync,
         // Don't reference `Buffer`s since we blit from framebuffer/postprocess buffer
         vec![],
