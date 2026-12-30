@@ -11,7 +11,8 @@ use crate::{
     dbus::DBusState,
     input::{PointerFocusState, gestures::GestureState},
     shell::{
-        CosmicSurface, SeatExt, Shell, focus::target::KeyboardFocusTarget, grabs::SeatMoveGrabState,
+        CosmicSurface, OutputId, SeatExt, Shell, focus::target::KeyboardFocusTarget,
+        grabs::SeatMoveGrabState,
     },
     utils::prelude::OutputExt,
     wayland::{
@@ -1116,7 +1117,12 @@ impl Common {
 
         // layer surfaces
         for o in shell.outputs() {
-            let namespace = shell.workspaces.active_num(o).1;
+            let workspace_idx = shell.workspaces.active_num(o).1;
+            let namespace = o
+                .user_data()
+                .get::<OutputId>()
+                .map(|id| id.namespace_for_workspace(workspace_idx))
+                .unwrap_or(workspace_idx);
             let map = smithay::desktop::layer_map_for_output(o);
             for layer_surface in map.layers() {
                 layer_surface.with_surfaces(processor(Some(namespace)));
