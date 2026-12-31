@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::{shell::grabs::SeatMoveGrabState, state::ClientState, utils::prelude::*};
+use crate::{
+    shell::{focus::refresh_pointer_focus, grabs::SeatMoveGrabState},
+    state::ClientState,
+    utils::prelude::*,
+};
 use calloop::Interest;
 use smithay::{
     backend::{
@@ -277,7 +281,23 @@ impl CompositorHandler for State {
             self.backend.schedule_render(output);
         }
 
+        let layer_output = shell
+            .outputs()
+            .find(|o| {
+                let map = layer_map_for_output(o);
+                map.layer_for_surface(surface, WindowSurfaceType::ALL)
+                    .is_some()
+            })
+            .cloned();
+
         if mapped {
+            let layer_surface_has_buffer = layer_output.is_some()
+                && with_renderer_surface_state(surface, |state| state.buffer().is_some())
+                    .unwrap_or(false);
+            drop(shell);
+            if layer_surface_has_buffer {
+                refresh_pointer_focus(self);
+            }
             return;
         }
 
@@ -352,20 +372,16 @@ impl CompositorHandler for State {
         }
 
         // re-arrange layer-surfaces (commits may change size and positioning)
-        let layer_output = shell
-            .outputs()
-            .find(|o| {
-                let map = layer_map_for_output(o);
-                map.layer_for_surface(surface, WindowSurfaceType::ALL)
-                    .is_some()
-            })
-            .cloned();
-
-        if let Some(output) = layer_output {
-            let changed = layer_map_for_output(&output).arrange();
+        if let Some(output) = &layer_output {
+            let changed = layer_map_for_output(output).arrange();
             if changed {
                 shell.workspaces.recalculate();
             }
+        }
+
+        drop(shell);
+        if layer_output.is_some() {
+            refresh_pointer_focus(self);
         }
     }
 }
