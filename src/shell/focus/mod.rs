@@ -905,6 +905,21 @@ fn update_focus_target(
     }
 }
 
+pub(crate) fn refresh_pointer_focus(state: &mut State) {
+    let seats = state
+        .common
+        .shell
+        .read()
+        .seats
+        .iter()
+        .cloned()
+        .collect::<Vec<_>>();
+
+    for seat in &seats {
+        update_pointer_focus(state, seat);
+    }
+}
+
 fn update_pointer_focus(state: &mut State, seat: &Seat<State>) {
     if let Some(pointer) = seat.get_pointer() {
         let output = seat.active_output();
@@ -925,6 +940,7 @@ fn update_pointer_focus(state: &mut State, seat: &Seat<State>) {
                     time: InputTime::now(),
                 },
             );
+            pointer.frame(state);
         }
     }
 }
