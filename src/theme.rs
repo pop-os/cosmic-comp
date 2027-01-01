@@ -50,6 +50,7 @@ pub fn watch_theme(handle: LoopHandle<'_, State>) -> Result<(), cosmic_config::E
 
         if cursor_theme_changed {
             crate::backend::render::cursor::reload_cursors(state);
+            crate::dbus::update_cursor_env(&state.common);
         }
 
         if icon_theme_changed {
