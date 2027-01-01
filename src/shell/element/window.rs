@@ -9,7 +9,7 @@ use crate::{
         ModalBehavior,
         element::{CosmicMappedKey, CosmicMappedKeyInner},
         focus::target::PointerFocusTarget,
-        grabs::{GrabType, ReleaseMode, ResizeEdge},
+        grabs::{GrabType, ReleaseMode, ResizeEdge, SeatMoveGrabState},
     },
     state::State,
     utils::{
@@ -1150,8 +1150,14 @@ impl PointerTarget<State> for CosmicWindow {
 
     fn leave(&self, seat: &Seat<State>, data: &mut State, serial: Serial, time: InputTime) {
         self.0.with_program(|p| {
-            let cursor_state = seat.user_data().get::<CursorState>().unwrap();
-            cursor_state.lock().unwrap().unset_shape();
+            let moving = seat
+                .user_data()
+                .get::<SeatMoveGrabState>()
+                .is_some_and(|state| state.try_lock().map_or(true, |s| s.is_some()));
+            if !moving {
+                let cursor_state = seat.user_data().get::<CursorState>().unwrap();
+                cursor_state.lock().unwrap().unset_shape();
+            }
             let _previous = p.swap_focus(None);
         });
         PointerTarget::leave(&self.0, seat, data, serial, time)
