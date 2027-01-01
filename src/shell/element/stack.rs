@@ -13,7 +13,7 @@ use crate::{
             surface::{CosmicSurface, WeakCosmicSurface},
         },
         focus::target::PointerFocusTarget,
-        grabs::{GrabType, ReleaseMode, ResizeEdge},
+        grabs::{GrabType, ReleaseMode, ResizeEdge, SeatMoveGrabState},
         layout::tiling::NodeDesc,
     },
     state::State,
@@ -1662,13 +1662,19 @@ impl PointerTarget<State> for CosmicStack {
 
     fn leave(&self, seat: &Seat<State>, data: &mut State, serial: Serial, time: InputTime) {
         self.0.with_program(|p| {
-            let mut cursor_state = seat
+            let moving = seat
                 .user_data()
-                .get::<CursorState>()
-                .unwrap()
-                .lock()
-                .unwrap();
-            cursor_state.unset_shape();
+                .get::<SeatMoveGrabState>()
+                .is_some_and(|state| state.try_lock().map_or(true, |s| s.is_some()));
+            if !moving {
+                let mut cursor_state = seat
+                    .user_data()
+                    .get::<CursorState>()
+                    .unwrap()
+                    .lock()
+                    .unwrap();
+                cursor_state.unset_shape();
+            }
             let _previous = p.swap_focus(None);
         });
 
