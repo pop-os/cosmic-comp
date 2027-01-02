@@ -81,6 +81,7 @@ use smithay::{
         seat::WaylandFocus,
     },
 };
+use smithay::wayland::input_method::InputMethodSeat;
 use tracing::{error, trace};
 use xkbcommon::xkb::{Keycode, Keysym};
 
@@ -298,6 +299,24 @@ impl State {
                     let time = Event::time(&event);
                     let keyboard = seat.get_keyboard().unwrap();
                     let previous_modifiers = keyboard.modifier_state();
+
+                    // Ignore synthetic modifier releases flushed by an IME virtual keyboard
+                    // after focus moves away (e.g. when cosmic-launcher opens on Alt+Tab)
+                    if backend_id == InputBackendId::VirtualKeyboard
+                        && state == KeyState::Released
+                        && seat.input_method().keyboard_grab_client().is_none()
+                    {
+                        let is_mod = keyboard.with_xkb_state(self, |context| {
+                            matches!(
+                                KeysymHandle::new(context.xkb(), keycode)
+                                    .raw_latin_sym_or_raw_current_sym(),
+                                Some(Keysym::Alt_L | Keysym::Alt_R | Keysym::Super_L | Keysym::Super_R)
+                            )
+                        });
+                        if is_mod {
+                            return;
+                        }
+                    }
 
                     if crate::wayland::handlers::virtual_keyboard::should_bypass_grab::<B>(
                         &seat,

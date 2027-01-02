@@ -96,9 +96,13 @@ impl VirtualKeyboardHandler for State {
                     mods_locked,
                     group,
                 } => {
-                    let Some(keyboard) =
-                        self.common.shell.read().seats.last_active().get_keyboard()
-                    else {
+                    let seat = self.common.shell.read().seats.last_active().clone();
+                    if seat.input_method().keyboard_grab_client().is_none() {
+                        // When Alt+Tab is pressed and IME loses the keyboard grab,
+                        // it sends us a synthetic Alt release modifier and we should ignore it.
+                        return;
+                    }
+                    let Some(keyboard) = seat.get_keyboard() else {
                         return;
                     };
                     keyboard.with_xkb_state(self, |mut context| {
